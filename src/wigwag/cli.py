@@ -32,7 +32,7 @@ class Env:
     register: Callable[["Env"], None] | None = None
 
     def say(self, text: str = "") -> None:
-        print(text, file=self.out or sys.stdout)
+        print(text, file=self.out or sys.stdout, flush=True)
 
     def here(self) -> Path:
         return Path(self.cwd) if self.cwd else Path.cwd()
