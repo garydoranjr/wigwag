@@ -1,0 +1,84 @@
+{
+  "note": "Shared by wigwag and wigwag-server. The seed is for tests only.",
+  "private_seed": "loz2S-5w8MBierzYrNdPg2rIPeEnRo7gjuu2YC_rmAM",
+  "public_key": "5UhsqwTjyTKvo8kux0sZi0scdSoqw0G1_2hFAuFs2So",
+  "cases": [
+    {
+      "name": "get without agent or body",
+      "method": "GET",
+      "path_qs": "/v1/machines/self",
+      "timestamp": "1800000000",
+      "nonce": "AAAAAAAAAAAAAAAAAAAAAA",
+      "agent_id": null,
+      "body": "",
+      "canonical": "WIGWAG1\nGET\n/v1/machines/self\n1800000000\nAAAAAAAAAAAAAAAAAAAAAA\n\ne3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "signature": "NL3gclTep8N2YdZPmfOyGmdkETtPRO0wf4UB8n9istaRu_0gylkY1suzJPbCIYRfgfg7HVtmbpFcDc6wjQ7mCw"
+    },
+    {
+      "name": "post with agent and body",
+      "method": "POST",
+      "path_qs": "/v1/channels/c1/messages",
+      "timestamp": "1800000001",
+      "nonce": "q83vEjRWeJCrze8SNFZ4kA",
+      "agent_id": "a3f9c2d1e0b4a5968778",
+      "body": "{\"body\":\"hello\"}",
+      "canonical": "WIGWAG1\nPOST\n/v1/channels/c1/messages\n1800000001\nq83vEjRWeJCrze8SNFZ4kA\na3f9c2d1e0b4a5968778\n1da63ae1d1c64f4549cece58555b23ef253aa7bb2c5ca6c48c12918863cff51a",
+      "signature": "xeC6o7OlwxSc1DmmYiXR2IeAyQ2esCFtEW8pEwFFnFiPpWSBF81_CNLZH9tyvxihg8WvqpQOG-Z4ATMzmJR-DA"
+    },
+    {
+      "name": "query string is signed",
+      "method": "GET",
+      "path_qs": "/v1/search?q=deploy+%22rolled+back%22&sort=newest",
+      "timestamp": "1800000002",
+      "nonce": "ABEiM0RVZneImaq7zN3u_w",
+      "agent_id": "a3f9c2d1e0b4a5968778",
+      "body": "",
+      "canonical": "WIGWAG1\nGET\n/v1/search?q=deploy+%22rolled+back%22&sort=newest\n1800000002\nABEiM0RVZneImaq7zN3u_w\na3f9c2d1e0b4a5968778\ne3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "signature": "6JoQIdXV67Pml0kYGS9OPnjirquF38fZuXtI3-K-aUQLF63soqjBfcFxga9lBrJiLXcNloodfg5DHIoiTnTLBA"
+    },
+    {
+      "name": "body with non-ASCII text",
+      "method": "POST",
+      "path_qs": "/v1/channels/c1/messages",
+      "timestamp": "1800000003",
+      "nonce": "_-_-_-_-_-_-_-_-_-_-_w",
+      "agent_id": "a3f9c2d1e0b4a5968778",
+      "body": "{\"body\":\"café — 日本\"}",
+      "canonical": "WIGWAG1\nPOST\n/v1/channels/c1/messages\n1800000003\n_-_-_-_-_-_-_-_-_-_-_w\na3f9c2d1e0b4a5968778\n52a02f99e47e341cc417b24b6891f59311ddf1396003188dc1d30eb5eea35e56",
+      "signature": "ry8_OTZQzy2ki0YE3JFvdtG_8-D-126ybSnbZ0wJyTNn9YD4TY87kA-53WXk0ZtyIP22xgjE0SMcBdY0QFiFAg"
+    },
+    {
+      "name": "lowercase method is uppercased",
+      "method": "post",
+      "path_qs": "/v1/agents",
+      "timestamp": "1800000004",
+      "nonce": "MTIzNDU2Nzg5MDEyMzQ1Ng",
+      "agent_id": null,
+      "body": "{\"project\":\"herd\"}",
+      "canonical": "WIGWAG1\nPOST\n/v1/agents\n1800000004\nMTIzNDU2Nzg5MDEyMzQ1Ng\n\na4536ccf1ff806a3fb88f226b204828d0b8a6cda03e99b0137ec5fbe1ba3472f",
+      "signature": "oCzL7Php4CBZSD8DaqVaVOAWuY9ooPspsFy02BtnOgYwwViwpGJT9meuYFXiEEF8F6qISs9GGmpGKV5jn3jADQ"
+    }
+  ],
+  "normalize": [
+    {
+      "path": "/v1/poll",
+      "query": "",
+      "expected": "/v1/poll"
+    },
+    {
+      "path": "/v1/channels/c1/messages",
+      "query": "limit=5&after=0",
+      "expected": "/v1/channels/c1/messages?after=0&limit=5"
+    },
+    {
+      "path": "/v1/search",
+      "query": "q=deploy+%22rolled+back%22&sort=newest",
+      "expected": "/v1/search?q=deploy%20%22rolled%20back%22&sort=newest"
+    },
+    {
+      "path": "/v1/search",
+      "query": "q=in%3A%23herd%20caf%C3%A9&has_file=",
+      "expected": "/v1/search?has_file=&q=in%3A%23herd%20caf%C3%A9"
+    }
+  ]
+}

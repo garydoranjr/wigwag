@@ -1,0 +1,6 @@
+.superpowers/
+__pycache__/
+*.egg-info/
+.pytest_cache/
+.aws-sam/
+node_modules/
