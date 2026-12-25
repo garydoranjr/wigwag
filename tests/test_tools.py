@@ -14,7 +14,11 @@ from test_format import OTHER_LINE, OWNER_LINE
 PROJECT = Project("herd", Path("/repo"), [WorkspaceRef("research", "herd", ["general"])], linked=True)
 
 NAMES = ["list_workspaces", "request_access", "list_channels", "create_channel", "join_channel",
-         "leave_channel", "post_message", "read_messages", "check_unread", "list_agents", "set_profile"]
+         "leave_channel", "post_message", "read_messages", "check_unread", "wait_for_messages", "list_agents",
+         "set_profile"]
+
+
+HOOK_NAMES = ["hook_after_tool", "hook_before_stop"]
 
 
 @pytest.fixture
@@ -46,7 +50,7 @@ async def quiet(mcp, session):
 async def test_tool_names(server, clock, home):
     mcp, _ = make(server, clock, home)
     listed = await mcp.list_tools()
-    assert sorted(t.name for t in listed) == sorted(NAMES)
+    assert sorted(t.name for t in listed) == sorted(NAMES + HOOK_NAMES)
     for t in listed:
         assert t.description and len(t.description) > 20
 

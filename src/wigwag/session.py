@@ -11,11 +11,16 @@ import asyncio
 import time
 from dataclasses import dataclass, field
 
-from .client import Client, NotFound, Refused, TooMany, WigwagError
+from .client import Client, NotFound, Offline, Refused, TooMany, WigwagError
 from .project import Project
 
 CHECK_SECONDS = 30
 MAX_BACKOFF_SECONDS = 300
+WAIT_FAST_SECONDS = 5        # while waiting: every 5 seconds for the first minute...
+WAIT_FAST_FOR = 60
+WAIT_SLOW_SECONDS = 30       # ...then every 30 seconds
+WAIT_DEFAULT = 600
+WAIT_MAX = 3600
 # Errors that are about one request, not about the connection or the machine.
 _CALL_ONLY = (NotFound, Refused, TooMany)
 
@@ -41,6 +46,13 @@ class Notice:
                    text=str(reply.get("text") or ""), key=str(reply.get("key") or "|0"))
 
 
+def _text(n: Notice) -> str:
+    parts = [f"{count} new in #{name}" for name, count in sorted(n.channels.items())]
+    if n.mentions:
+        parts.append(f"{n.mentions} mention" + ("" if n.mentions == 1 else "s"))
+    return ", ".join(parts)
+
+
 class AgentSession:
     def __init__(self, client: Client | None, project: Project | None, clock=time.time, *,
                  sleep=asyncio.sleep, unusable: str | None = None):
@@ -55,6 +67,7 @@ class AgentSession:
         self.problem: WigwagError | None = None
         self._notice = Notice()
         self._noticed_key = Notice().key
+        self.stop_key = Notice().key       # the counts the stop hook last told the agent about
         self._task: asyncio.Task | None = None
         self._lock = asyncio.Lock()
         self._stopped = False
@@ -167,6 +180,34 @@ class AgentSession:
         reply = await self.call("GET", "/v1/poll")
         self._notice = Notice.from_reply(reply)
         return self._notice
+
+    async def wait(self, timeout_seconds: float = WAIT_DEFAULT, channels: list[str] | None = None) -> Notice | None:
+        """Block until something new arrives or the time runs out. Each check is one short request,
+        and the waiting happens here, so nothing is held open on the server.
+
+        `channels` narrows what counts to those channels; a mention always counts."""
+        self._require_usable()
+        timeout = max(0.0, min(float(timeout_seconds), WAIT_MAX))
+        wanted = {c.lstrip("#") for c in channels} if channels else None
+        start = self.clock()
+        while True:
+            try:
+                found = await self.refresh()
+            except Offline:
+                found = None                      # keep waiting; the network may come back
+            if found is not None:
+                if wanted is not None:
+                    found = Notice(channels={k: v for k, v in found.channels.items() if k in wanted},
+                                   mentions=found.mentions)
+                    found.text = _text(found)
+                if not found.empty:
+                    self.mark_noticed()
+                    return found
+            elapsed = self.clock() - start
+            if elapsed >= timeout:
+                return None
+            step = WAIT_FAST_SECONDS if elapsed < WAIT_FAST_FOR else WAIT_SLOW_SECONDS
+            await self._sleep(min(step, timeout - elapsed))
 
     # -- notices -----------------------------------------------------------------
     def notice(self) -> Notice:

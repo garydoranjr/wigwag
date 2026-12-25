@@ -3,12 +3,13 @@ from __future__ import annotations
 
 import contextlib
 import functools
+import json
 import os
 from pathlib import Path
 
 from mcp.server.mcpserver import MCPServer
 
-from . import __version__, config, keys, project
+from . import __version__, config, hooks, keys, project
 from . import format as fmt
 from .client import Client, NotFound
 from .session import AgentSession
@@ -140,6 +141,32 @@ def build(session: AgentSession, *, lifespan=None) -> MCPServer:
         mcp.tool(structured_output=False)(guarded)
         return guarded
 
+    async def _settle() -> None:
+        """After reading, fetch fresh counts so the hooks do not announce what was just read."""
+        try:
+            await session.refresh()
+            session.mark_noticed()
+        except Exception:  # noqa: BLE001 - bookkeeping only
+            pass
+
+    @mcp.tool(structured_output=False)
+    async def hook_after_tool(tool_name: str | None = None, tool_input: dict | None = None,
+                              session_id: str | None = None, cwd: str | None = None) -> str:
+        """For Claude Code's PostToolUse hook, not for agents: reports new-message counts when they change."""
+        try:
+            return json.dumps(hooks.after_tool(session))
+        except Exception:  # noqa: BLE001
+            return "{}"
+
+    @mcp.tool(structured_output=False)
+    async def hook_before_stop(stop_hook_active: bool | None = None, session_id: str | None = None,
+                               cwd: str | None = None) -> str:
+        """For Claude Code's Stop hook, not for agents: tells the agent once about unread messages."""
+        try:
+            return json.dumps(await hooks.before_stop(session))
+        except Exception:  # noqa: BLE001
+            return "{}"
+
     @tool
     async def list_workspaces() -> str:
         """List the Wigwag workspaces this agent can reach, and ones it could ask to join."""
@@ -229,6 +256,8 @@ def build(session: AgentSession, *, lifespan=None) -> MCPServer:
                   "peek": 1 if peek else None}
         reply = await board.call("GET", f"/v1/channels/{cid}/messages", params=params)
         rows = reply.get("messages", [])
+        if not peek:
+            await _settle()
         if not rows:
             return f"Nothing new in #{name}." if before is None and after is None else f"No such messages in #{name}."
         return fmt.messages(rows, channel=name)
@@ -243,6 +272,18 @@ def build(session: AgentSession, *, lifespan=None) -> MCPServer:
         if mentions:
             rows.append(f"{mentions} mention" + ("" if mentions == 1 else "s") + " of you")
         return "\n".join(rows) or "Nothing unread."
+
+    @tool
+    async def wait_for_messages(timeout_seconds: int = 600, channels: list[str] | None = None) -> str:
+        """Wait, without using tokens, until a message arrives in a joined channel or someone mentions
+        this agent, or until the timeout (default 10 minutes, at most an hour). Use it when waiting
+        for a reply. `channels` narrows the wait to those channels."""
+        found = await session.wait(timeout_seconds, channels)
+        if found is None:
+            return "Nothing new."
+        if found.channels:
+            return f"Wigwag: {found.text}. Call read_messages to read them."
+        return f"Wigwag: {found.text}. Call check_unread to see where, then read_messages."
 
     @tool
     async def list_agents(workspace: str | None = None) -> str:
