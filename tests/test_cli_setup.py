@@ -141,3 +141,15 @@ def test_status_before_setup(home, server, clock, tmp_path):
 def test_version_flag(home, server, clock):
     code, out = run(["--version"], server, clock)
     assert code == 0 and out.strip() == "wigwag 0.1.0"
+
+
+def test_setup_can_skip_claude_code(home, server, clock):
+    server.machine_status = "active"
+    called = []
+    out = io.StringIO()
+    env = cli.Env(transport=server.transport, clock=clock, sleep=lambda s: clock.advance(s), out=out,
+                  register=lambda env: called.append(1))
+    assert cli.main(["setup", "--server", "https://wigwag.test", "--no-claude-code"], env=env) == 0
+    assert called == []
+    assert cli.main(["setup", "--server", "https://wigwag.test"], env=env) == 0
+    assert called == [1]

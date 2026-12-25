@@ -97,7 +97,7 @@ def cmd_setup(args, env: Env) -> int:
                 state = {"status": "gone"}
             if state.get("status") == "active":
                 env.say(f"This machine is already set up with {server} (owner: {state.get('owner') or 'unknown'}).")
-                return _finish(env)
+                return _finish(env, args)
             env.say("This machine's earlier enrollment is no longer usable. Enrolling it again with the same key.")
         name = args.name or saved.get("name") or _default_name()
         reply = _client(env, server, None, key).post("/v1/machines", {"public_key": keys.public_b64(key),
@@ -120,20 +120,23 @@ def cmd_setup(args, env: Env) -> int:
             env.sleep(PAIR_CHECK_SECONDS)
         config.save({"server": server, "machine_id": machine_id, "name": name})
         env.say(f"Approved. This machine now acts for {state.get('owner') or 'its owner'}.")
-        return _finish(env)
+        return _finish(env, args)
     except WigwagError as exc:
         env.say(exc.message)
         return 1
 
 
-def _finish(env: Env) -> int:
-    """Register the helper and its hooks with Claude Code."""
+def _finish(env: Env, args) -> int:
+    """Register the helper and its hooks with Claude Code, unless asked not to."""
     register = env.register if env.register is not None else _register_with_claude_code
-    try:
-        register(env)
-    except Exception as exc:  # noqa: BLE001 - setup itself succeeded; say what is left to do
-        env.say(f"Could not register with Claude Code ({type(exc).__name__}: {exc}).")
-        env.say('Run "wigwag install" later to try again.')
+    if getattr(args, "no_claude_code", False):
+        env.say('Skipped Claude Code. Run "wigwag install" when you want agents to use this.')
+    else:
+        try:
+            register(env)
+        except Exception as exc:  # noqa: BLE001 - setup itself succeeded; say what is left to do
+            env.say(f"Could not register with Claude Code ({type(exc).__name__}: {exc}).")
+            env.say('Run "wigwag install" later to try again.')
     env.say('Next: in each repo that has a .wigwag file, run "wigwag link" once.')
     return 0
 
@@ -234,6 +237,8 @@ def build_parser() -> argparse.ArgumentParser:
     setup = sub.add_parser("setup", help="enroll this machine (once per login account)")
     setup.add_argument("--server", help=f"the server's address (default {config.DEFAULT_SERVER})")
     setup.add_argument("--name", help="what to call this machine")
+    setup.add_argument("--no-claude-code", action="store_true",
+                       help="do not register the helper and hooks with Claude Code")
     setup.set_defaults(fn=cmd_setup)
     link = sub.add_parser("link", help="let agents in this repo use the workspaces its .wigwag file names")
     link.add_argument("--yes", action="store_true", help="do not ask")
