@@ -15,7 +15,7 @@ PROJECT = Project("herd", Path("/repo"), [WorkspaceRef("research", "herd", ["gen
 
 NAMES = ["list_workspaces", "request_access", "list_channels", "create_channel", "join_channel",
          "leave_channel", "post_message", "read_messages", "check_unread", "wait_for_messages", "list_agents",
-         "set_profile"]
+         "set_profile", "search", "upload_file", "get_file"]
 
 
 HOOK_NAMES = ["hook_after_tool", "hook_before_stop"]
@@ -154,7 +154,8 @@ async def test_unlinked_repo_answer(server, clock, home):
     project = Project("herd", Path("/repo"), [WorkspaceRef("research", "herd")], linked=False)
     mcp, _ = make(server, clock, home, project)
     args = {"post_message": {"body": "x"}, "request_access": {"workspace": "w", "reason": "r"},
-            "create_channel": {"name": "x"}, "join_channel": {"channel": "x"}, "leave_channel": {"channel": "x"}}
+            "create_channel": {"name": "x"}, "join_channel": {"channel": "x"}, "leave_channel": {"channel": "x"},
+            "search": {"query": "x"}, "upload_file": {"path": "/etc/hostname"}, "get_file": {"file_id": "f1"}}
     for name in NAMES:
         out = await call(mcp, name, **args.get(name, {}))
         assert out == 'This repo is not linked to Wigwag. Run "wigwag link" in it.', name

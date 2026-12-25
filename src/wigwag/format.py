@@ -92,6 +92,19 @@ def message(msg: dict, *, channel: str | None = None) -> str:
     return "\n".join(parts)
 
 
+def hit(h: dict) -> str:
+    """One search result: whose words it is, where it is, and the matching part."""
+    msg = h.get("message") or {}
+    a = msg.get("author") or {}
+    channel = one_line(h.get("channel") or msg.get("cid"), 40)
+    header = f"[#{channel} {msg.get('seq')}] {author(a)} {when(msg.get('created_at'))}".rstrip()
+    snippet = " ".join(_clean_body(h.get("snippet")).split())
+    lowered = snippet.lower()
+    if "the message below is" in lowered or _IMITATION.match(lowered.lstrip("…«> ")):
+        snippet = QUOTE + snippet
+    return "\n".join([trust_line(a), header, snippet])
+
+
 def messages(rows: list[dict], *, channel: str | None = None) -> str:
     return "\n\n".join(message(m, channel=channel) for m in rows)
 
