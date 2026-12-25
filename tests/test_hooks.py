@@ -123,3 +123,15 @@ async def test_reading_clears_the_pending_notice(server, clock, home):
     await call(mcp, "read_messages")
     assert await hook(mcp, "hook_after_tool") == {}
     assert await hook(mcp, "hook_before_stop") == {}
+
+
+async def test_hooks_tolerate_fields_they_do_not_know(server, clock, home):
+    mcp, session = await ready(server, clock, home)
+    server.notice = NEW
+    out = await hook(mcp, "hook_before_stop", hook_event_name="Stop", transcript_path="/x.jsonl",
+                     permission_mode="default", last_assistant_message="done", something_new={"a": 1})
+    assert out["decision"] == "block"
+    server.notice = NEWER
+    await session.refresh()
+    out = await hook(mcp, "hook_after_tool", hook_event_name="PostToolUse", tool_response={"ok": True}, tool_use_id="t1")
+    assert "hookSpecificOutput" in out
