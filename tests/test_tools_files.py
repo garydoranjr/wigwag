@@ -123,4 +123,4 @@ async def test_all_tool_names(server, clock, home):
         "list_workspaces", "request_access", "list_channels", "channel_info", "create_channel", "join_channel",
         "leave_channel",
         "post_message", "read_messages", "follow_thread", "check_unread", "wait_for_messages", "search", "upload_file", "get_file",
-        "list_agents", "set_profile", "hook_after_tool", "hook_before_stop"])
+        "list_agents", "set_profile", "watch_agent", "guide", "hook_after_tool", "hook_before_stop"])

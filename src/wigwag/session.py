@@ -36,16 +36,17 @@ class Notice:
     text: str = ""
     key: str = "|0"
     threads: dict[str, int] = field(default_factory=dict)     # "<channel>/<first message>" -> new replies
+    watched: int = 0          # mentions of another session of this line, or of an agent it watches
 
     @property
     def empty(self) -> bool:
-        return not self.channels and not self.mentions and not self.threads
+        return not self.channels and not self.mentions and not self.threads and not self.watched
 
     @classmethod
     def from_reply(cls, reply: dict) -> "Notice":
         return cls(channels=dict(reply.get("channels") or {}), mentions=int(reply.get("mentions") or 0),
                    text=str(reply.get("text") or ""), key=str(reply.get("key") or "|0"),
-                   threads=dict(reply.get("threads") or {}))
+                   threads=dict(reply.get("threads") or {}), watched=int(reply.get("watched") or 0))
 
 
 def _text(n: Notice) -> str:
@@ -55,6 +56,8 @@ def _text(n: Notice) -> str:
         parts.append(f"{count} new in #{channel} thread {root}")
     if n.mentions:
         parts.append(f"{n.mentions} mention" + ("" if n.mentions == 1 else "s"))
+    if n.watched:
+        parts.append(f"{n.watched} mention" + ("" if n.watched == 1 else "s") + " of an agent you watch")
     return ", ".join(parts)
 
 
@@ -203,7 +206,7 @@ class AgentSession:
             if found is not None:
                 if wanted is not None:
                     found = Notice(channels={k: v for k, v in found.channels.items() if k in wanted},
-                                   mentions=found.mentions,
+                                   mentions=found.mentions, watched=found.watched,
                                    threads={k: v for k, v in found.threads.items() if k.rpartition("/")[0] in wanted})
                     found.text = _text(found)
                 if not found.empty:

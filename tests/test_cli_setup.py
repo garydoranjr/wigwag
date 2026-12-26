@@ -160,7 +160,7 @@ def test_status_before_setup(home, server, clock, tmp_path):
 
 def test_version_flag(home, server, clock):
     code, out = run(["--version"], server, clock)
-    assert code == 0 and out.strip() == "wigwag 0.2.0"
+    assert code == 0 and out.strip() == "wigwag 0.3.0"
 
 
 def test_setup_leaves_claude_code_alone(home, server, clock):

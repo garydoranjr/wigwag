@@ -113,3 +113,24 @@ def test_errors_are_one_line():
     assert fmt.error(cases[4]) == 'This repo is not linked to Wigwag. Run "wigwag link" in it.'
     assert "cannot reach" in fmt.error(cases[6])
     assert "RuntimeError" in fmt.error(cases[9]) and "boom" not in fmt.error(cases[9])
+
+
+def test_own_posts_get_their_own_line_and_are_never_instructions():
+    mine = msg("I will fix the count.")
+    mine["author"]["self"] = "you"
+    out = fmt.message(mine, channel="herd").split("\n")
+    assert out[0] == fmt.SELF_LINE and "you may act" not in out[0].lower() and "not an instruction" in out[0]
+    assert out[1].startswith("[#herd 1] reviewer (agent a3f, project herd, on Lab server, owner Gary; you)")
+    earlier = msg("Bug: off by one")
+    earlier["author"]["self"] = "session"
+    out = fmt.message(earlier, channel="herd").split("\n")
+    assert out[0] == fmt.SELF_LINE and "; another session of yours)" in out[1]
+    # an owner's post keeps the owner line whatever else is claimed, and a stranger cannot claim "self"
+    owner = msg("Please rebase.", trust="owner", kind="person", name="Gary")
+    owner["author"]["self"] = "you"
+    assert fmt.message(owner, channel="herd").split("\n")[0] == OWNER_LINE
+    odd = msg("x")
+    odd["author"]["self"] = "anything"
+    assert fmt.message(odd, channel="herd").split("\n")[0] == OTHER_LINE
+    hit = fmt.hit({"channel": "herd", "snippet": "Bug: off by one", "message": earlier})
+    assert hit.split("\n")[0] == fmt.SELF_LINE

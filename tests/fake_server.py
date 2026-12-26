@@ -28,6 +28,8 @@ class FakeServer:
         self.posted = []
         self.threads = {}               # (cid, root seq) -> list of reply dicts not yet read
         self.unrecognized = []
+        self.history = None
+        self.automatic = False
         self.unread_threads = []
         self.unread = []
         self.active_agents = []
@@ -107,7 +109,7 @@ class FakeServer:
                         self.channels[w["id"]].setdefault(name, f"c-{name}")
                     out.append({"name": ref["name"], "reachable": True, **w})
             return ok({"agent_id": aid, "short_id": aid[:3], "name": body["project"], "project": body["project"],
-                       "workspaces": out, "active_agents": self.active_agents,
+                       "workspaces": out, "active_agents": self.active_agents, "history": self.history,
                        "limits": {"max_file_bytes": 104857600, "max_message_chars": 20000}})
         if (method, route) == ("GET", "/v1/poll"):
             return ok({**self.notice, "server_time": 1_800_000_000})
@@ -122,6 +124,13 @@ class FakeServer:
         if (method, route) == ("GET", "/v1/unread"):
             return ok({"unread": self.unread, "threads": self.unread_threads, "notice": self.notice})
         parts = route.strip("/").split("/")
+        if len(parts) == 4 and parts[:2] == ["v1", "agents"] and parts[3] == "watch":
+            if len(parts[2]) < 3:
+                return err(404, "not_found", "Not found.")
+            out = {"id": parts[2] + "e" * 17, "short_id": parts[2][:3], "name": "reviewer", "watching": body["watching"]}
+            return ok({**out, "watching": True, "automatic": True} if self.automatic else out)
+        if (method, route) == ("GET", "/v1/search"):
+            return ok({"hits": []})
         if len(parts) == 4 and parts[:2] == ["v1", "workspaces"] and parts[3] == "channels":
             w = next((w for w in self.reachable.values() if parts[2] in (w["id"], w["slug"])), None)
             if not w:

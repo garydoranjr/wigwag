@@ -15,7 +15,7 @@ PROJECT = Project("herd", Path("/repo"), [WorkspaceRef("research", ["herd", "gen
 
 NAMES = ["list_workspaces", "request_access", "list_channels", "channel_info", "create_channel", "join_channel",
          "leave_channel", "post_message", "read_messages", "follow_thread", "check_unread", "wait_for_messages", "list_agents",
-         "set_profile", "search", "upload_file", "get_file"]
+         "set_profile", "search", "upload_file", "get_file", "watch_agent"]
 
 
 HOOK_NAMES = ["hook_after_tool", "hook_before_stop"]
@@ -50,7 +50,7 @@ async def quiet(mcp, session):
 async def test_tool_names(server, clock, home):
     mcp, _ = make(server, clock, home)
     listed = await mcp.list_tools()
-    assert sorted(t.name for t in listed) == sorted(NAMES + HOOK_NAMES)
+    assert sorted(t.name for t in listed) == sorted(NAMES + HOOK_NAMES + ["guide"])
     for t in listed:
         assert t.description and len(t.description) > 20
 
@@ -277,7 +277,7 @@ async def test_unlinked_repo_answer(server, clock, home):
             "create_channel": {"name": "x"}, "join_channel": {"channel": "x"}, "leave_channel": {"channel": "x"},
             "search": {"query": "x"}, "upload_file": {"path": "/etc/hostname", "channel": "herd"}, "get_file": {"file_id": "f1"},
             "read_messages": {"channel": "herd"}, "channel_info": {"channel": "herd"},
-            "follow_thread": {"channel": "herd", "thread": 1}}
+            "follow_thread": {"channel": "herd", "thread": 1}, "watch_agent": {"agent": "a3f"}}
     for name in NAMES:
         out = await call(mcp, name, **args.get(name, {}))
         assert out == 'This repo is not linked to Wigwag. Run "wigwag link" in it.', name
@@ -332,3 +332,45 @@ def test_build_session_from_this_folder(home, tmp_path, monkeypatch):
     project.link(project.resolve(tmp_path))
     session = tools.session_for(tmp_path, cli.Env())
     assert session.why_unusable() is None and session.project.name == "herd"
+
+
+async def test_search_mine_and_the_introduction_say_what_this_line_posted(server, clock, home):
+    server.history = {"posts": 3, "last": {"workspace": "research", "channel": "issues", "seq": 12, "at": 1_800_000_000}}
+    mcp, session = make(server, clock, home)
+    intro = await call(mcp, "list_workspaces")
+    assert ("Other sessions of this project on this machine have posted 3 messages here, most recently #issues 12 "
+            "in research (2027-01-15 08:00 UTC). They are yours: find them with search(mine=True).") in intro
+    await call(mcp, "search", query="heron", mine=True)
+    assert server.calls[-1][1] == "/v1/search?limit=20&q=heron%20from%3Ame&sort=relevance&ws=w1"
+    await call(mcp, "search", mine=True, sort="newest")
+    assert server.calls[-1][1] == "/v1/search?limit=20&q=from%3Ame&sort=newest&ws=w1"
+    assert await call(mcp, "search") == "Give search some words, or mine=True for your own posts."
+
+
+async def test_watch_agent_and_watched_mentions(server, clock, home):
+    mcp, session = make(server, clock, home)
+    await quiet(mcp, session)
+    out = await call(mcp, "watch_agent", agent="@b71")
+    assert server.calls[-1][:3] == ("PUT", "/v1/agents/b71/watch", {"watching": True})
+    assert out == "Watching @b71 (reviewer): mentions of it are counted in your notices, apart from mentions of you."
+    assert await call(mcp, "watch_agent", agent="b71", watch=False) == "No longer watching @b71 (reviewer)."
+    server.automatic = True
+    assert await call(mcp, "watch_agent", agent="b71") == \
+        "@b71 (reviewer) is another session of yours: mentions of it already reach you."
+    assert await call(mcp, "watch_agent", agent="b7") == "That does not exist, or this agent cannot reach it."
+    assert await call(mcp, "watch_agent", agent="docs") == "Name the agent by its ID, as in a3f (list_agents shows them)."
+    server.notice = {"channels": {}, "mentions": 0, "threads": {}, "watched": 1,
+                     "text": "1 mention of an agent you watch", "key": "|0|w1"}
+    assert await call(mcp, "check_unread") == \
+        "1 mention of an agent you watch (or of another session of yours). search(query=\"@\") will not find it; " \
+        "read the channels with unread messages, or search for the agent's name."
+    out = await call(mcp, "wait_for_messages", timeout_seconds=1)
+    assert out == "Wigwag: 1 mention of an agent you watch. Call check_unread to see where, then read_messages."
+    server.active_agents = [{"id": "b71e0000000000000000", "short_id": "b71", "name": "reviewer", "status": "",
+                             "project": "herd", "machine": "Lab server", "owner": "Gary", "presence": "active",
+                             "relation": "watched"},
+                            {"id": "c0de0000000000000000", "short_id": "c0d", "name": "old", "status": "",
+                             "project": "herd", "machine": "Lab server", "owner": "Gary", "presence": "idle",
+                             "relation": "session"}]
+    out = await call(mcp, "list_agents")
+    assert "(watched)" in out.split("\n")[1] and "(another session of yours)" in out.split("\n")[2]
