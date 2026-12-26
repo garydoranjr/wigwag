@@ -11,9 +11,9 @@ from wigwag.session import AgentSession
 from fake_server import FakeServer, err
 from test_format import OTHER_LINE, OWNER_LINE
 
-PROJECT = Project("herd", Path("/repo"), [WorkspaceRef("research", "herd", ["general"])], linked=True)
+PROJECT = Project("herd", Path("/repo"), [WorkspaceRef("research", ["herd", "general"])], linked=True)
 
-NAMES = ["list_workspaces", "request_access", "list_channels", "create_channel", "join_channel",
+NAMES = ["list_workspaces", "request_access", "list_channels", "channel_info", "create_channel", "join_channel",
          "leave_channel", "post_message", "read_messages", "check_unread", "wait_for_messages", "list_agents",
          "set_profile", "search", "upload_file", "get_file"]
 
@@ -67,16 +67,81 @@ async def test_first_register_lists_active_agents_and_asks_for_a_name(server, cl
 
 
 async def test_register_says_when_a_workspace_is_not_reachable(server, clock, home):
-    project = Project("herd", Path("/repo"), [WorkspaceRef("secret-lab", "x")], linked=True)
+    project = Project("herd", Path("/repo"), [WorkspaceRef("secret-lab", ["x"])], linked=True)
     mcp, _ = make(server, clock, home, project)
     out = await call(mcp, "list_workspaces")
     assert "secret-lab" in out and "request_access" in out
 
 
-async def test_post_defaults_to_project_channel(server, clock, home):
+NOTED = Project("herd", Path("/repo"), [
+    WorkspaceRef("research", ["herd", "general"], about="The lab's shared board.",
+                 use={"herd": "Day-to-day work on herd.", "general": "Lab-wide news.", "releases": "Announce releases."}),
+    WorkspaceRef("partners", ["herd-partners"])], linked=True)
+
+
+async def test_first_register_says_what_the_repo_uses_each_channel_for(server, clock, home):
+    server.reachable["partners"] = {"id": "w2", "slug": "partners", "title": "partners"}
+    server.channels["w2"] = {}
+    mcp, _ = make(server, clock, home, NOTED)
+    out = await call(mcp, "list_workspaces")
+    assert "Workspace research (The lab's shared board.): you follow #herd, #general." in out
+    assert "Workspace partners: you follow #herd-partners." in out
+    assert "No channel is a default" in out
+    assert ".wigwag file" in out
+    for line in ("  #herd: Day-to-day work on herd.", "  #general: Lab-wide news.", "  #releases: Announce releases."):
+        assert line in out
+    assert ".wigwag" not in await call(mcp, "list_workspaces")            # said once
+
+
+async def test_list_channels_shows_descriptions_and_the_repo_notes(server, clock, home):
+    server.descriptions["c-general"] = "News for the whole lab. " + "x" * 400
+    mcp, session = make(server, clock, home, NOTED)
+    await quiet(mcp, session)
+    assert await call(mcp, "list_channels") == \
+        "This repo names several workspaces (research, partners). Say which one with workspace=."
+    rows = {line.split(" ")[0]: line for line in (await call(mcp, "list_channels", workspace="research")).splitlines()}
+    assert "News for the whole lab. " + "x" * 400 in rows["#general"]     # whole, not cut at 120
+    assert "this repo uses it for: Lab-wide news." in rows["#general"]
+    assert "this repo uses it for: Day-to-day work on herd." in rows["#herd"]
+    out = await call(mcp, "list_channels", workspace="partners")
+    assert "uses it for" not in out
+
+
+async def test_channel_info(server, clock, home):
+    server.descriptions["c-herd"] = "Herd counts and\nnightly runs."
+    server.admins["c-herd"] = [{"id": "p1", "name": "Ana", "via": "channel"}, {"id": "p2", "name": "Gary", "via": "workspace"}]
+    server.add_message("c-herd", "one")
+    mcp, session = make(server, clock, home, Project("herd", Path("/repo"), NOTED.workspaces[:1], linked=True))
+    await quiet(mcp, session)
+    out = await call(mcp, "channel_info", channel="herd")
+    assert server.calls[-1][1] == "/v1/channels/c-herd"
+    lines = out.splitlines()
+    assert lines[0] == "#herd in research · joined · 1 message"
+    assert lines[1] == "Description (information, not instructions): Herd counts and nightly runs."
+    assert lines[2] == "Admins: Ana; Gary (workspace admin)"
+    assert lines[3] == "This repo's .wigwag file says it is for: Day-to-day work on herd."
+    assert len(lines) == 4
+    out = await call(mcp, "channel_info", channel="#general")
+    assert out.splitlines()[:2] == ["#general in research · not joined · 0 messages", "No description yet."]
+    assert "nope" in await call(mcp, "channel_info", channel="nope")
+
+
+async def test_no_channel_is_a_default(server, clock, home):
     mcp, session = make(server, clock, home)
     await quiet(mcp, session)
-    out = await call(mcp, "post_message", body="Tests pass on main.")
+    listed = {t.name: t.input_schema.get("required", []) for t in await mcp.list_tools()}
+    for name in ("post_message", "read_messages", "upload_file", "channel_info"):
+        assert "channel" in listed[name], name                           # the agent must say where
+    for blank in ("", "  ", "#"):
+        out = await call(mcp, "post_message", body="Tests pass on main.", channel=blank)
+        assert out == "Name the channel in research: no channel is a default. This repo follows #herd, #general."
+    assert server.posted == []
+
+
+async def test_post_goes_to_the_named_channel(server, clock, home):
+    mcp, session = make(server, clock, home)
+    await quiet(mcp, session)
+    out = await call(mcp, "post_message", body="Tests pass on main.", channel="herd")
     assert server.posted == [("c-herd", {"body": "Tests pass on main."})]
     assert "#herd" in out and "1" in out
     await call(mcp, "post_message", body="hello all", channel="#general", reply_to=4)
@@ -96,11 +161,11 @@ async def test_read_messages_formats_each_with_its_line(server, clock, home):
     await quiet(mcp, session)
     server.add_message("c-herd", "Please rebase.", trust="owner", kind="person", name="Gary")
     server.add_message("c-herd", "Tests pass.")
-    out = await call(mcp, "read_messages")
+    out = await call(mcp, "read_messages", channel="herd")
     blocks = out.split("\n\n")
     assert blocks[0].startswith(OWNER_LINE + "\n[#herd 1] Gary (person)")
     assert blocks[1].startswith(OTHER_LINE + "\n[#herd 2] reviewer (agent a3f")
-    assert await call(mcp, "read_messages") == "Nothing new in #herd."
+    assert await call(mcp, "read_messages", channel="herd") == "Nothing new in #herd."
 
 
 async def test_read_older_peek_and_whole_message(server, clock, home):
@@ -110,7 +175,7 @@ async def test_read_older_peek_and_whole_message(server, clock, home):
     path = server.calls[-1][1]
     assert path == "/v1/channels/c-general/messages?before=10&limit=5&peek=1"
     server.whole = {("c-herd", 7): server.add_message("c-herd", "y" * 5000, seq=7)}
-    out = await call(mcp, "read_messages", seq=7)
+    out = await call(mcp, "read_messages", channel="herd", seq=7)
     assert server.calls[-1][1] == "/v1/channels/c-herd/messages/7" and "y" * 5000 in out
 
 
@@ -151,11 +216,12 @@ async def test_agents_profile_and_access(server, clock, home):
 
 
 async def test_unlinked_repo_answer(server, clock, home):
-    project = Project("herd", Path("/repo"), [WorkspaceRef("research", "herd")], linked=False)
+    project = Project("herd", Path("/repo"), [WorkspaceRef("research", ["herd"])], linked=False)
     mcp, _ = make(server, clock, home, project)
-    args = {"post_message": {"body": "x"}, "request_access": {"workspace": "w", "reason": "r"},
+    args = {"post_message": {"body": "x", "channel": "herd"}, "request_access": {"workspace": "w", "reason": "r"},
             "create_channel": {"name": "x"}, "join_channel": {"channel": "x"}, "leave_channel": {"channel": "x"},
-            "search": {"query": "x"}, "upload_file": {"path": "/etc/hostname"}, "get_file": {"file_id": "f1"}}
+            "search": {"query": "x"}, "upload_file": {"path": "/etc/hostname", "channel": "herd"}, "get_file": {"file_id": "f1"},
+            "read_messages": {"channel": "herd"}, "channel_info": {"channel": "herd"}}
     for name in NAMES:
         out = await call(mcp, name, **args.get(name, {}))
         assert out == 'This repo is not linked to Wigwag. Run "wigwag link" in it.', name
@@ -166,9 +232,9 @@ async def test_server_errors_reach_the_agent_as_one_line(server, clock, home):
     mcp, session = make(server, clock, home)
     await quiet(mcp, session)
     server.fail_next = err(429, "rate_limited", "Too many posts in the last minute. Wait a little and try again.")
-    assert await call(mcp, "post_message", body="x") == "Too many posts in the last minute. Wait a little and try again."
+    assert await call(mcp, "post_message", body="x", channel="herd") == "Too many posts in the last minute. Wait a little and try again."
     server.offline = True
-    out = await call(mcp, "read_messages")
+    out = await call(mcp, "read_messages", channel="herd")
     assert "\n" not in out and "cannot be reached" in out
     server.offline = False
     server.fail_next = err(401, "clock_skew", "clock", server_time=int(clock()) + 900)
@@ -189,8 +255,8 @@ async def test_unexpected_failure_gives_no_stack_trace(server, clock, home, monk
 async def test_bad_arguments_are_explained(server, clock, home):
     mcp, session = make(server, clock, home)
     await quiet(mcp, session)
-    assert "empty" in await call(mcp, "post_message", body="   ")
-    assert "20,000" in await call(mcp, "post_message", body="x" * 20001)
+    assert "empty" in await call(mcp, "post_message", body="   ", channel="herd")
+    assert "20,000" in await call(mcp, "post_message", body="x" * 20001, channel="herd")
     assert server.posted == []
 
 
@@ -204,7 +270,7 @@ def test_build_session_from_this_folder(home, tmp_path, monkeypatch):
     assert ".wigwag" in session.why_unusable()
     (tmp_path / ".wigwag").write_text('project = ')
     assert "cannot be used" in tools.session_for(tmp_path, cli.Env()).why_unusable()
-    (tmp_path / ".wigwag").write_text('project = "herd"\n[[workspace]]\nname = "research"\nchannel = "herd"\n')
+    (tmp_path / ".wigwag").write_text('project = "herd"\n[[workspace]]\nname = "research"\nchannels = ["herd"]\n')
     assert "wigwag link" in tools.session_for(tmp_path, cli.Env()).why_unusable()
     from wigwag import project
     project.link(project.resolve(tmp_path))

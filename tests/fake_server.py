@@ -22,6 +22,8 @@ class FakeServer:
         self.notice = {"channels": {}, "mentions": 0, "text": "", "key": "|0"}
         self.reachable = {"research": {"id": "w1", "slug": "research", "title": "Research"}}
         self.channels = {"w1": {"herd": "c-herd", "general": "c-general"}}
+        self.descriptions = {}
+        self.admins = {}
         self.messages = {}              # cid -> list of message dicts
         self.posted = []
         self.unread = []
@@ -92,9 +94,9 @@ class FakeServer:
                 if not w:
                     out.append({"name": ref["name"], "reachable": False})
                 else:
-                    cid = self.channels[w["id"]].setdefault(ref["channel"], f"c-{ref['channel']}")
-                    out.append({"name": ref["name"], "reachable": True, **w, "channel": ref["channel"],
-                                "channel_id": cid})
+                    for name in ref["channels"]:
+                        self.channels[w["id"]].setdefault(name, f"c-{name}")
+                    out.append({"name": ref["name"], "reachable": True, **w})
             return ok({"agent_id": aid, "short_id": aid[:3], "name": body["project"], "project": body["project"],
                        "workspaces": out, "active_agents": self.active_agents,
                        "limits": {"max_file_bytes": 104857600, "max_message_chars": 20000}})
@@ -118,13 +120,19 @@ class FakeServer:
             if method == "POST":
                 self.channels[w["id"]][body["name"]] = f"c-{body['name']}"
                 return ok({"cid": f"c-{body['name']}", "name": body["name"], "description": "", "last_seq": 0})
-            rows = [{"cid": cid, "name": name, "description": "", "last_seq": len(self.messages.get(cid, [])),
+            rows = [{"cid": cid, "name": name, "description": self.descriptions.get(cid, ""),
+                     "last_seq": len(self.messages.get(cid, [])),
                      "unread": 0, "joined": name == "herd"} for name, cid in self.channels[w["id"]].items()]
             return ok({"workspace": {"id": w["id"], "slug": w["slug"], "name": w["title"]}, "channels": rows})
         if len(parts) == 4 and parts[:2] == ["v1", "workspaces"] and parts[3] == "agents":
             return ok({"agents": self.active_agents})
         if len(parts) == 4 and parts[:2] == ["v1", "workspaces"] and parts[3] == "access-requests":
             return ok({"id": "r1", "status": "pending", "note": "The machine's owner answers this on the web page."})
+        if len(parts) == 3 and parts[:2] == ["v1", "channels"] and method == "GET":
+            cid = parts[2]
+            return ok({"cid": cid, "name": cid[2:], "description": self.descriptions.get(cid, ""),
+                       "last_seq": len(self.messages.get(cid, [])), "admins": self.admins.get(cid, []),
+                       "can_admin": False, "joined": cid == "c-herd", "unread": 0})
         if len(parts) == 4 and parts[:2] == ["v1", "channels"] and parts[3] in ("join", "leave"):
             return ok({"cid": parts[2], "name": parts[2][2:], "description": "", "last_seq": 0})
         if len(parts) == 4 and parts[:2] == ["v1", "channels"] and parts[3] == "messages":

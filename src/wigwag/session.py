@@ -227,7 +227,8 @@ class AgentSession:
     def workspaces(self) -> list[dict]:
         return [w for w in (self.registration or {}).get("workspaces", []) if w.get("reachable")]
 
-    def default_workspace(self) -> dict | None:
+    def only_workspace(self) -> dict | None:
+        """The workspace meant when none is named: the one this repo names, if it names just one."""
         found = self.workspaces()
-        return found[0] if found else None
+        return found[0] if found and len(self.project.workspaces) == 1 else None
 

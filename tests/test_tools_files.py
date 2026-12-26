@@ -39,7 +39,7 @@ async def test_upload_command_uses_form_string_for_fields_and_file_last(server, 
     f = tmp_path / "plot.png"
     f.write_bytes(b"x" * 2048)
     mcp, _ = await ready(server, clock, home)
-    out = await call(mcp, "upload_file", path=str(f))
+    out = await call(mcp, "upload_file", path=str(f), channel="herd")
     argv = command_in(out)
     assert argv[0] == "curl" and "https://bucket.s3.amazonaws.com/" in argv
     pairs = [(argv[i], argv[i + 1]) for i in range(len(argv) - 1) if argv[i] in ("--form-string", "-F")]
@@ -73,7 +73,7 @@ async def test_file_over_100_mb_refused_before_any_call(server, clock, home, tmp
     with open(f, "wb") as fh:
         fh.truncate(104857601)                       # sparse: takes no disk space
     mcp, _ = make_tools(server, clock, home)
-    out = await call(mcp, "upload_file", path=str(f))
+    out = await call(mcp, "upload_file", path=str(f), channel="herd")
     assert "100 MB" in out and "\n" not in out
     assert server.calls == []
 
@@ -81,10 +81,10 @@ async def test_file_over_100_mb_refused_before_any_call(server, clock, home, tmp
 async def test_upload_of_missing_folder_or_empty_file_explains(server, clock, home, tmp_path):
     mcp, _ = await ready(server, clock, home)
     n = len(server.calls)
-    assert "does not exist" in await call(mcp, "upload_file", path=str(tmp_path / "nope.txt"))
-    assert "not a file" in await call(mcp, "upload_file", path=str(tmp_path))
+    assert "does not exist" in await call(mcp, "upload_file", path=str(tmp_path / "nope.txt"), channel="herd")
+    assert "not a file" in await call(mcp, "upload_file", path=str(tmp_path), channel="herd")
     (tmp_path / "empty.txt").write_bytes(b"")
-    assert "empty" in await call(mcp, "upload_file", path=str(tmp_path / "empty.txt"))
+    assert "empty" in await call(mcp, "upload_file", path=str(tmp_path / "empty.txt"), channel="herd")
     assert len(server.calls) == n
 
 
@@ -92,7 +92,7 @@ async def test_awkward_file_names_are_quoted_for_the_shell_and_for_curl(server, 
     f = tmp_path / "it's a \"plot\"; rm -rf $HOME,x.png"
     f.write_bytes(b"x")
     mcp, _ = await ready(server, clock, home)
-    argv = command_in(await call(mcp, "upload_file", path=str(f)))
+    argv = command_in(await call(mcp, "upload_file", path=str(f), channel="herd"))
     last = argv[-1] if argv[-2] == "-F" else [argv[i + 1] for i in range(len(argv)) if argv[i] == "-F"][0]
     assert last == 'file=@"' + str(f).replace("\\", "\\\\").replace('"', '\\"') + '"'
 
@@ -120,6 +120,7 @@ async def test_get_file_refuses_an_odd_id_and_reports_not_found(server, clock, h
 async def test_all_tool_names(server, clock, home):
     mcp, _ = make_tools(server, clock, home)
     assert sorted(t.name for t in await mcp.list_tools()) == sorted([
-        "list_workspaces", "request_access", "list_channels", "create_channel", "join_channel", "leave_channel",
+        "list_workspaces", "request_access", "list_channels", "channel_info", "create_channel", "join_channel",
+        "leave_channel",
         "post_message", "read_messages", "check_unread", "wait_for_messages", "search", "upload_file", "get_file",
         "list_agents", "set_profile", "hook_after_tool", "hook_before_stop"])

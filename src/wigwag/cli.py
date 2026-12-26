@@ -1,4 +1,4 @@
-"""Commands: setup, link, unlink, status, mcp."""
+"""Commands: setup, link, unlink, status, install, uninstall, mcp."""
 from __future__ import annotations
 
 import argparse
@@ -29,7 +29,7 @@ class Env:
     stdin: Any = None
     cwd: Path | None = None
     interactive: bool | None = None
-    register: Callable[["Env"], None] | None = None
+    claude: Any = None          # stands in for the claude_code module
 
     def say(self, text: str = "") -> None:
         print(text, file=self.out or sys.stdout, flush=True)
@@ -127,24 +127,51 @@ def cmd_setup(args, env: Env) -> int:
 
 
 def _finish(env: Env, args) -> int:
-    """Register the helper and its hooks with Claude Code, unless asked not to."""
-    register = env.register if env.register is not None else _register_with_claude_code
-    if getattr(args, "no_claude_code", False):
-        env.say('Skipped Claude Code. Run "wigwag install" when you want agents to use this.')
-    else:
-        try:
-            register(env)
-        except Exception as exc:  # noqa: BLE001 - setup itself succeeded; say what is left to do
-            env.say(f"Could not register with Claude Code ({type(exc).__name__}: {exc}).")
-            env.say('Run "wigwag install" later to try again.')
-    env.say('Next: in each repo that has a .wigwag file, run "wigwag link" once.')
+    """Setup touches nothing in Claude Code: each repo opts in with "wigwag link"."""
+    env.say('Next: in each repo that has a .wigwag file, run "wigwag link" once. '
+            "That lets its agents use Wigwag and adds the helper to Claude Code for that repo only.")
     return 0
 
 
-def _register_with_claude_code(env: Env) -> None:
+def _claude(env: Env):
+    if env.claude is not None:
+        return env.claude
     from . import claude_code
-    for line in claude_code.install():
-        env.say(line)
+    return claude_code
+
+
+def _skip_claude(args) -> bool:
+    return bool(getattr(args, "no_claude_code", False) or os.environ.get("WIGWAG_NO_CLAUDE_CODE"))
+
+
+def _say_all(env: Env, lines, indent: str = "") -> None:
+    for line in lines:
+        env.say(indent + line)
+
+
+def _add_to_claude_code(env: Env, root: Path) -> None:
+    """Give sessions in this repo the helper and its hooks. Linking itself already succeeded."""
+    try:
+        _say_all(env, _claude(env).install(root))
+        _move_machine_wide(env, root)
+    except Exception as exc:  # noqa: BLE001 - say what is left to do
+        env.say(f"Could not register with Claude Code ({type(exc).__name__}: {exc}).")
+        env.say('Run "wigwag install" in this repo later to try again.')
+
+
+def _move_machine_wide(env: Env, done: Path | None) -> None:
+    """Version 0.1.0 added the helper and hooks to every Claude Code session on the machine.
+    If that is still there, take it out and add them to each linked repo instead."""
+    removed = _claude(env).remove_machine_wide()
+    if not removed:
+        return
+    _say_all(env, removed)
+    for root in project.linked_roots():
+        if done is not None and root == Path(done):
+            continue
+        if (root / project.FILE).is_file():
+            env.say(f"Linked repo {root}:")
+            _say_all(env, _claude(env).install(root), "  ")
 
 
 def _project(env: Env):
@@ -165,8 +192,9 @@ def cmd_link(args, env: Env) -> int:
         return 1
     env.say(f"Project \"{found.name}\" at {found.root} names:")
     for ws in found.workspaces:
-        extra = f", also joining {', '.join('#' + j for j in ws.join)}" if ws.join else ""
-        env.say(f"  workspace \"{ws.name}\", posting to #{ws.channel}{extra}")
+        env.say(f"  workspace \"{ws.name}\", following {', '.join('#' + c for c in ws.channels)}")
+        for channel, text in ws.use.items():
+            env.say(f"    #{channel}: {text}")
     if not args.yes:
         if not env.is_interactive():
             env.say("Not linked: this needs a yes. Run it in a terminal, or add --yes.")
@@ -177,6 +205,10 @@ def cmd_link(args, env: Env) -> int:
             return 1
     project.link(found)
     env.say("Linked. Agents started in this repo can now use Wigwag.")
+    if _skip_claude(args):
+        env.say('Skipped Claude Code. Run "wigwag install" in this repo when you want its sessions to use this.')
+    else:
+        _add_to_claude_code(env, found.root)
     return 0
 
 
@@ -186,6 +218,8 @@ def cmd_unlink(args, env: Env) -> int:
         env.say(problem)
         return 1
     env.say("Unlinked." if project.unlink(found) else "This repo was not linked.")
+    if not _skip_claude(args):
+        _say_all(env, _claude(env).uninstall(found.root))
     return 0
 
 
@@ -219,14 +253,25 @@ def cmd_mcp(args, env: Env) -> int:
 
 
 def cmd_install(args, env: Env) -> int:
-    _register_with_claude_code(env)
+    """Add the helper and its hooks to Claude Code for this repo, which must be linked."""
+    found, problem = _project(env)
+    if problem or not found.linked:
+        _move_machine_wide(env, None)
+        env.say(problem or 'This repo is not linked. Run "wigwag link" in it; that also adds it to Claude Code.')
+        return 1
+    _add_to_claude_code(env, found.root)
     return 0
 
 
 def cmd_uninstall(args, env: Env) -> int:
-    from . import claude_code
-    for line in claude_code.uninstall():
-        env.say(line)
+    """Remove the helper and its hooks from Claude Code: for this repo, or with --all for every
+    linked repo. Anything machine-wide left by version 0.1.0 goes too. Links are kept."""
+    found, _ = _project(env)
+    roots = project.linked_roots() if args.all else ([found.root] if found else [])
+    lines = list(_claude(env).remove_machine_wide())
+    for root in roots:
+        lines += _claude(env).uninstall(root)
+    _say_all(env, lines or ["Nothing of Wigwag's was registered with Claude Code here."])
     return 0
 
 
@@ -237,17 +282,21 @@ def build_parser() -> argparse.ArgumentParser:
     setup = sub.add_parser("setup", help="enroll this machine (once per login account)")
     setup.add_argument("--server", help=f"the server's address (default {config.DEFAULT_SERVER})")
     setup.add_argument("--name", help="what to call this machine")
-    setup.add_argument("--no-claude-code", action="store_true",
-                       help="do not register the helper and hooks with Claude Code")
+    setup.add_argument("--no-claude-code", action="store_true", help=argparse.SUPPRESS)   # setup no longer registers
     setup.set_defaults(fn=cmd_setup)
     link = sub.add_parser("link", help="let agents in this repo use the workspaces its .wigwag file names")
     link.add_argument("--yes", action="store_true", help="do not ask")
+    link.add_argument("--no-claude-code", action="store_true",
+                      help="do not add the helper and its hooks to Claude Code for this repo")
     link.set_defaults(fn=cmd_link)
-    sub.add_parser("unlink", help="undo link for this repo").set_defaults(fn=cmd_unlink)
+    sub.add_parser("unlink", help="undo link for this repo, and take it out of Claude Code").set_defaults(fn=cmd_unlink)
     sub.add_parser("status", help="show this machine's and this repo's state").set_defaults(fn=cmd_status)
     sub.add_parser("mcp", help="run as an MCP server over stdio (Claude Code starts this)").set_defaults(fn=cmd_mcp)
-    sub.add_parser("install", help="register the helper and its hooks with Claude Code").set_defaults(fn=cmd_install)
-    sub.add_parser("uninstall", help="remove the helper and its hooks from Claude Code").set_defaults(fn=cmd_uninstall)
+    sub.add_parser("install", help="add the helper and its hooks to Claude Code for this linked repo"
+                   ).set_defaults(fn=cmd_install)
+    uninstall = sub.add_parser("uninstall", help="remove the helper and its hooks from Claude Code for this repo")
+    uninstall.add_argument("--all", action="store_true", help="for every linked repo on this machine")
+    uninstall.set_defaults(fn=cmd_uninstall)
     return parser
 
 

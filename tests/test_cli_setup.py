@@ -6,7 +6,7 @@ from wigwag import cli, config, keys
 
 from fake_server import FakeServer
 
-GOOD = 'project = "herd"\n\n[[workspace]]\nname = "research"\nchannel = "herd"\n'
+GOOD = 'project = "herd"\n\n[[workspace]]\nname = "research"\nchannels = ["herd"]\n'
 
 
 @pytest.fixture
@@ -14,10 +14,30 @@ def server():
     return FakeServer()
 
 
-def run(argv, server, clock, *, cwd=None, answers=""):
+class Claude:
+    """Stands in for the claude_code module: records what the commands ask of it."""
+
+    def __init__(self, machine_wide=False):
+        self.calls, self.machine_wide = [], machine_wide
+
+    def install(self, root):
+        self.calls.append(("install", root))
+        return ["added"]
+
+    def uninstall(self, root):
+        self.calls.append(("uninstall", root))
+        return ["removed"]
+
+    def remove_machine_wide(self):
+        self.calls.append(("remove_machine_wide",))
+        was, self.machine_wide = self.machine_wide, False
+        return ["Removed the machine-wide Wigwag hooks."] if was else []
+
+
+def run(argv, server, clock, *, cwd=None, answers="", claude=None):
     out = io.StringIO()
     env = cli.Env(transport=server.transport, clock=clock, sleep=lambda s: clock.advance(s), out=out,
-                  stdin=io.StringIO(answers), cwd=cwd, interactive=bool(answers), register=lambda env: None)
+                  stdin=io.StringIO(answers), cwd=cwd, interactive=bool(answers), claude=claude or Claude())
     code = cli.main(argv, env=env)
     return code, out.getvalue()
 
@@ -140,16 +160,90 @@ def test_status_before_setup(home, server, clock, tmp_path):
 
 def test_version_flag(home, server, clock):
     code, out = run(["--version"], server, clock)
-    assert code == 0 and out.strip() == "wigwag 0.1.0"
+    assert code == 0 and out.strip() == "wigwag 0.2.0"
 
 
-def test_setup_can_skip_claude_code(home, server, clock):
+def test_setup_leaves_claude_code_alone(home, server, clock):
     server.machine_status = "active"
-    called = []
-    out = io.StringIO()
-    env = cli.Env(transport=server.transport, clock=clock, sleep=lambda s: clock.advance(s), out=out,
-                  register=lambda env: called.append(1))
-    assert cli.main(["setup", "--server", "https://wigwag.test", "--no-claude-code"], env=env) == 0
-    assert called == []
-    assert cli.main(["setup", "--server", "https://wigwag.test"], env=env) == 0
-    assert called == [1]
+    claude = Claude()
+    for argv in (["setup", "--server", "https://wigwag.test"],
+                 ["setup", "--server", "https://wigwag.test", "--no-claude-code"]):      # the old flag still parses
+        code, out = run(argv, server, clock, claude=claude)
+        assert code == 0 and "wigwag link" in out
+    assert claude.calls == []
+
+
+def repo_at(path):
+    path.mkdir(parents=True, exist_ok=True)
+    (path / ".wigwag").write_text(GOOD)
+    return path.resolve()
+
+
+def test_link_adds_claude_code_to_that_repo_only(home, server, clock, tmp_path):
+    repo, claude = repo_at(tmp_path / "a"), Claude()
+    code, out = run(["link", "--yes"], server, clock, cwd=repo, claude=claude)
+    assert code == 0 and "added" in out
+    assert claude.calls == [("install", repo), ("remove_machine_wide",)]
+
+
+def test_link_declined_touches_nothing_in_claude_code(home, server, clock, tmp_path):
+    repo, claude = repo_at(tmp_path / "a"), Claude()
+    assert run(["link"], server, clock, cwd=repo, answers="n\n", claude=claude)[0] == 1
+    assert claude.calls == []
+
+
+def test_link_can_skip_claude_code(home, server, clock, tmp_path, monkeypatch):
+    repo, claude = repo_at(tmp_path / "a"), Claude()
+    code, out = run(["link", "--yes", "--no-claude-code"], server, clock, cwd=repo, claude=claude)
+    assert code == 0 and "wigwag install" in out and claude.calls == []
+    monkeypatch.setenv("WIGWAG_NO_CLAUDE_CODE", "1")
+    assert run(["link", "--yes"], server, clock, cwd=repo, claude=claude)[0] == 0
+    assert run(["unlink"], server, clock, cwd=repo, claude=claude)[0] == 0
+    assert claude.calls == []
+
+
+def test_unlink_takes_the_repo_out_of_claude_code(home, server, clock, tmp_path):
+    repo, claude = repo_at(tmp_path / "a"), Claude()
+    run(["link", "--yes"], server, clock, cwd=repo, claude=claude)
+    code, out = run(["unlink"], server, clock, cwd=repo, claude=claude)
+    assert code == 0 and "removed" in out and claude.calls[-1] == ("uninstall", repo)
+
+
+def test_machine_wide_registration_moves_to_the_linked_repos(home, server, clock, tmp_path):
+    """Upgrading from 0.1.0: the next link or install takes the machine-wide hooks out and gives
+    them to each repo that was already linked."""
+    a, b, gone = repo_at(tmp_path / "a"), repo_at(tmp_path / "b"), repo_at(tmp_path / "gone")
+    for repo in (a, gone):
+        run(["link", "--yes"], server, clock, cwd=repo, claude=Claude())
+    (gone / ".wigwag").unlink()
+    claude = Claude(machine_wide=True)
+    code, out = run(["link", "--yes"], server, clock, cwd=b, claude=claude)
+    assert code == 0 and "machine-wide" in out and str(a) in out
+    assert claude.calls == [("install", b), ("remove_machine_wide",), ("install", a)]
+    claude = Claude(machine_wide=True)
+    assert run(["install"], server, clock, cwd=a, claude=claude)[0] == 0
+    assert claude.calls == [("install", a), ("remove_machine_wide",), ("install", b)]
+
+
+def test_install_needs_a_linked_repo(home, server, clock, tmp_path):
+    claude = Claude()
+    code, out = run(["install"], server, clock, cwd=tmp_path, claude=claude)
+    assert code == 1 and ".wigwag" in out
+    repo = repo_at(tmp_path / "a")
+    code, out = run(["install"], server, clock, cwd=repo, claude=claude)
+    assert code == 1 and "wigwag link" in out
+    assert not any(call[0] == "install" for call in claude.calls)
+
+
+def test_uninstall_is_for_this_repo_or_all_of_them(home, server, clock, tmp_path):
+    a, b = repo_at(tmp_path / "a"), repo_at(tmp_path / "b")
+    for repo in (a, b):
+        run(["link", "--yes"], server, clock, cwd=repo, claude=Claude())
+    claude = Claude()
+    assert run(["uninstall"], server, clock, cwd=a, claude=claude)[0] == 0
+    assert claude.calls == [("remove_machine_wide",), ("uninstall", a)]
+    claude = Claude()
+    assert run(["uninstall", "--all"], server, clock, cwd=tmp_path, claude=claude)[0] == 0
+    assert claude.calls == [("remove_machine_wide",), ("uninstall", a), ("uninstall", b)]
+    from wigwag import project
+    assert project.resolve(a).linked is True                                 # links are kept

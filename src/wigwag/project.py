@@ -1,7 +1,10 @@
 """Finds the repo's .wigwag file, reads it and checks that this machine's owner linked it.
 
-The file only sets defaults: which workspace the project's agents talk in and which channel
-they post to. It grants nothing. A repo must be confirmed once per machine with
+The file says which workspaces the project's agents talk in and which channels they follow
+in each. No channel is the default: an agent names the channel every time it posts. The file
+can also say, in the repo's own words, what the project uses each channel for, including
+which one is its main channel if it has one; those notes are shown to the agent and never
+sent to the server. It grants nothing. A repo must be confirmed once per machine with
 "wigwag link", recorded outside the repo, before the helper acts on it; so a freshly
 cloned repo cannot point an agent at a workspace by itself.
 """
@@ -20,6 +23,10 @@ MAX_BYTES = 65536
 PROJECT = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 CHANNEL = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")
 WORKSPACE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
+CHANNELS_MAX = 21
+ABOUT_MAX = 300
+USE_MAX = 500
+USE_MAX_CHANNELS = 40
 
 
 class ProjectFileError(Exception):
@@ -29,11 +36,13 @@ class ProjectFileError(Exception):
 @dataclass(frozen=True)
 class WorkspaceRef:
     name: str
-    channel: str
-    join: list[str] = field(default_factory=list)
+    channels: list[str] = field(default_factory=list)        # the channels this project's agents follow
+    about: str = ""                                          # what this workspace is to the project
+    use: dict[str, str] = field(default_factory=dict)        # channel name -> what the project uses it for
 
     def as_dict(self) -> dict:
-        return {"name": self.name, "channel": self.channel, "join": list(self.join)}
+        """What the server is told. The notes stay on this machine."""
+        return {"name": self.name, "channels": list(self.channels)}
 
 
 @dataclass(frozen=True)
@@ -54,6 +63,29 @@ def find_root(cwd: Path) -> Path | None:
 
 def _bad(message: str) -> ProjectFileError:
     return ProjectFileError(f"The {FILE} file cannot be used: {' '.join(str(message).split())[:200]}")
+
+
+def _note(value, what: str, limit: int) -> str:
+    """A note from the file as one line of plain words."""
+    if not isinstance(value, str):
+        raise _bad(f"{what} must be text in quotes.")
+    flat = " ".join("".join(ch if ch.isprintable() else " " for ch in value).split())
+    if len(flat) > limit:
+        raise _bad(f"{what} can be at most {limit} characters.")
+    return flat
+
+
+def _channels(entry: dict, ws: str) -> list[str]:
+    """The channels a workspace section lists. None of them is a default."""
+    if "channel" in entry or "join" in entry:
+        raise _bad(f'workspace "{ws}" uses channel = and join =, which are no longer read. List every '
+                   'channel in one line like channels = ["herd", "general"]; none is a default.')
+    listed = entry.get("channels")
+    if not isinstance(listed, list) or not 1 <= len(listed) <= CHANNELS_MAX or \
+            not all(isinstance(c, str) and CHANNEL.match(c) for c in listed):
+        raise _bad(f'workspace "{ws}" needs a line like channels = ["herd", "general"]: one to '
+                   f'{CHANNELS_MAX} channel names (lowercase, digits, hyphens).')
+    return [c for i, c in enumerate(listed) if c not in listed[:i]]
 
 
 def _parse(path: Path) -> tuple[str, list[WorkspaceRef]]:
@@ -78,16 +110,18 @@ def _parse(path: Path) -> tuple[str, list[WorkspaceRef]]:
     refs = []
     for entry in entries:
         if not isinstance(entry, dict):
-            raise _bad("each [[workspace]] must be a section with name and channel.")
-        ws, channel, join = entry.get("name"), entry.get("channel"), entry.get("join", [])
+            raise _bad("each [[workspace]] must be a section with name and channels.")
+        ws = entry.get("name")
         if not isinstance(ws, str) or not WORKSPACE.match(ws):
             raise _bad('each [[workspace]] needs a name such as name = "research" (lowercase, digits, hyphens).')
-        if not isinstance(channel, str) or not CHANNEL.match(channel):
-            raise _bad(f'workspace "{ws}" needs a channel such as channel = "herd" (lowercase, digits, hyphens).')
-        if not isinstance(join, list) or len(join) > 20 or \
-                not all(isinstance(j, str) and CHANNEL.match(j) for j in join):
-            raise _bad(f'in workspace "{ws}", join must be a list of up to 20 channel names.')
-        refs.append(WorkspaceRef(ws, channel, list(join)))
+        channels = _channels(entry, ws)
+        about = _note(entry.get("about", ""), f'in workspace "{ws}", about', ABOUT_MAX)
+        use = entry.get("use", {})
+        if not isinstance(use, dict) or len(use) > USE_MAX_CHANNELS or not all(CHANNEL.match(k) for k in use):
+            raise _bad(f'in workspace "{ws}", [workspace.use] must be lines like herd = "what this project '
+                       f'uses #herd for", for up to {USE_MAX_CHANNELS} channels.')
+        use = {k: _note(v, f'in workspace "{ws}", the note for #{k}', USE_MAX) for k, v in use.items()}
+        refs.append(WorkspaceRef(ws, channels, about, use))
     return name, refs
 
 
@@ -116,6 +150,11 @@ def link(project: Project) -> None:
                                 "workspaces": sorted({w.name for w in project.workspaces}),
                                 "linked_at": int(time.time())}
     config.write_json(config.paths().links_file, {"links": links})
+
+
+def linked_roots() -> list[Path]:
+    """Every repo this machine's owner has linked."""
+    return [Path(root) for root in sorted(_links())]
 
 
 def unlink(project: Project) -> bool:

@@ -27,7 +27,7 @@ class Sleeper:
         await asyncio.sleep(0)
 
 
-PROJECT = Project("herd", Path("/repo"), [WorkspaceRef("research", "herd", ["general"])], linked=True)
+PROJECT = Project("herd", Path("/repo"), [WorkspaceRef("research", ["herd", "general"])], linked=True)
 
 
 @pytest.fixture
@@ -60,7 +60,7 @@ async def test_registers_once_on_first_call(server, clock, home):
     assert server.count("POST", "/v1/agents") == 1
     assert session.agent_id == server.agents[0]
     body = [c[2] for c in server.calls if c[1] == "/v1/agents"][0]
-    assert body == {"project": "herd", "workspaces": [{"name": "research", "channel": "herd", "join": ["general"]}]}
+    assert body == {"project": "herd", "workspaces": [{"name": "research", "channels": ["herd", "general"]}]}
     last = server.calls[-1]
     assert last[3]["wigwag-agent"] == session.agent_id
 
@@ -183,7 +183,7 @@ async def test_stop_before_registering_or_while_offline_is_quiet(server, clock, 
     await session.stop()                                   # no exception
 
 
-@pytest.mark.parametrize("project", [None, Project("herd", Path("/repo"), [WorkspaceRef("research", "herd")], linked=False)])
+@pytest.mark.parametrize("project", [None, Project("herd", Path("/repo"), [WorkspaceRef("research", ["herd"])], linked=False)])
 async def test_unlinked_project_never_calls_the_server(server, clock, home, project):
     session, sleeper = make(server, clock, home, project=project, limit=3)
     await session.start()
@@ -196,8 +196,8 @@ async def test_unlinked_project_never_calls_the_server(server, clock, home, proj
     assert server.calls == []
 
 
-async def test_session_remembers_default_channels(server, clock, home):
+async def test_session_knows_the_one_workspace_its_repo_names(server, clock, home):
     session, _ = make(server, clock, home)
     await session.call("GET", "/v1/workspaces")
-    w = session.default_workspace()
-    assert (w["name"], w["channel"], w["channel_id"], w["id"]) == ("research", "herd", "c-herd", "w1")
+    w = session.only_workspace()
+    assert (w["name"], w["id"]) == ("research", "w1") and "channel" not in w

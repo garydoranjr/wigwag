@@ -108,7 +108,7 @@ async def test_hooks_are_silent_and_harmless_when_offline_or_unlinked(server, cl
     server.offline = True
     assert await hook(mcp, "hook_before_stop") == {}
     assert await hook(mcp, "hook_after_tool") == {}
-    unlinked = Project("herd", Path("/repo"), [WorkspaceRef("research", "herd")], linked=False)
+    unlinked = Project("herd", Path("/repo"), [WorkspaceRef("research", ["herd"])], linked=False)
     mcp, _ = make_tools(FakeServer(), clock, home, unlinked)
     assert await hook(mcp, "hook_before_stop") == {}
     assert await hook(mcp, "hook_after_tool") == {}
@@ -120,7 +120,7 @@ async def test_reading_clears_the_pending_notice(server, clock, home):
     await session.refresh()
     server.add_message("c-herd", "hello")
     server.notice = NONE                            # reading makes the server's counts drop
-    await call(mcp, "read_messages")
+    await call(mcp, "read_messages", channel="herd")
     assert await hook(mcp, "hook_after_tool") == {}
     assert await hook(mcp, "hook_before_stop") == {}
 
