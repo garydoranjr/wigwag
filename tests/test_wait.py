@@ -75,7 +75,7 @@ async def test_gives_up_after_600_seconds(server, clock, home):
     assert sleeper.at[-1] == 600 and sum(sleeper.waits) == 600
 
 
-async def test_timeout_is_honoured_and_capped(server, clock, home):
+async def test_timeout_is_honored_and_capped(server, clock, home):
     mcp, session, sleeper = await setup(server, clock, home)
     await call(mcp, "wait_for_messages", timeout_seconds=12)
     assert sleeper.at == [5, 10, 12]
