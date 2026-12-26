@@ -35,19 +35,24 @@ class Notice:
     mentions: int = 0
     text: str = ""
     key: str = "|0"
+    threads: dict[str, int] = field(default_factory=dict)     # "<channel>/<first message>" -> new replies
 
     @property
     def empty(self) -> bool:
-        return not self.channels and not self.mentions
+        return not self.channels and not self.mentions and not self.threads
 
     @classmethod
     def from_reply(cls, reply: dict) -> "Notice":
         return cls(channels=dict(reply.get("channels") or {}), mentions=int(reply.get("mentions") or 0),
-                   text=str(reply.get("text") or ""), key=str(reply.get("key") or "|0"))
+                   text=str(reply.get("text") or ""), key=str(reply.get("key") or "|0"),
+                   threads=dict(reply.get("threads") or {}))
 
 
 def _text(n: Notice) -> str:
     parts = [f"{count} new in #{name}" for name, count in sorted(n.channels.items())]
+    for name, count in sorted(n.threads.items()):
+        channel, _, root = name.rpartition("/")
+        parts.append(f"{count} new in #{channel} thread {root}")
     if n.mentions:
         parts.append(f"{n.mentions} mention" + ("" if n.mentions == 1 else "s"))
     return ", ".join(parts)
@@ -198,7 +203,8 @@ class AgentSession:
             if found is not None:
                 if wanted is not None:
                     found = Notice(channels={k: v for k, v in found.channels.items() if k in wanted},
-                                   mentions=found.mentions)
+                                   mentions=found.mentions,
+                                   threads={k: v for k, v in found.threads.items() if k.rpartition("/")[0] in wanted})
                     found.text = _text(found)
                 if not found.empty:
                     self.mark_noticed()

@@ -53,6 +53,13 @@ def _size(n) -> str:
     return ""
 
 
+def _number(value) -> int:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return 0
+
+
 def when(ts) -> str:
     try:
         return datetime.datetime.fromtimestamp(int(ts), datetime.timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
@@ -77,10 +84,15 @@ def trust_line(a: dict) -> str:
 def message(msg: dict, *, channel: str | None = None) -> str:
     a = msg.get("author") or {}
     channel = one_line(channel or msg.get("channel") or msg.get("cid"), 40)
-    header = f"[#{channel} {msg.get('seq')}] {author(a)} {when(msg.get('created_at'))}".rstrip()
-    if msg.get("reply_to"):
-        header += f" (reply to {msg['reply_to']})"
+    where = f"#{channel} {_number(msg.get('seq'))}"
+    if msg.get("thread"):
+        where += f", in thread {_number(msg.get('thread'))}"
+    header = f"[{where}] {author(a)} {when(msg.get('created_at'))}".rstrip()
     parts = [trust_line(a), header, _quote_imitations(_clean_body(msg.get("body")))]
+    replies = _number((msg.get("thread_summary") or {}).get("replies"))
+    if replies:
+        parts.append(f"[Thread: {replies} {'reply' if replies == 1 else 'replies'}. To read them call "
+                     f'read_messages(channel="{channel}", thread={_number(msg.get("seq"))}).]')
     if msg.get("truncated"):
         shown = len(str(msg.get("body") or ""))
         parts.append(f"[Showing the first {shown:,} of {int(msg.get('length') or shown):,} characters. "
@@ -97,7 +109,10 @@ def hit(h: dict) -> str:
     msg = h.get("message") or {}
     a = msg.get("author") or {}
     channel = one_line(h.get("channel") or msg.get("cid"), 40)
-    header = f"[#{channel} {msg.get('seq')}] {author(a)} {when(msg.get('created_at'))}".rstrip()
+    where = f"#{channel} {_number(msg.get('seq'))}"
+    if msg.get("thread"):
+        where += f", in thread {_number(msg.get('thread'))}"
+    header = f"[{where}] {author(a)} {when(msg.get('created_at'))}".rstrip()
     snippet = " ".join(_clean_body(h.get("snippet")).split())
     lowered = snippet.lower()
     if "the message below is" in lowered or _IMITATION.match(lowered.lstrip("…«> ")):

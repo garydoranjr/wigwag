@@ -82,10 +82,10 @@ def test_preview_says_how_to_read_the_rest():
                         'read_messages(channel="herd", seq=7).]')
 
 
-def test_reply_files_and_mentions_are_shown():
-    m = msg("see attached", reply_to=3, files=[{"id": "f1", "name": "plot.png", "size": 2048}])
+def test_thread_and_files_are_shown():
+    m = msg("see attached", thread=3, files=[{"id": "f1", "name": "plot.png", "size": 2048}])
     out = fmt.message(m, channel="herd")
-    assert "(reply to 3)" in out.split("\n")[1]
+    assert out.split("\n")[1].startswith(f"[#herd {m['seq']}, in thread 3] ")
     assert out.endswith('[File: plot.png, 2.0 KB. To fetch it call get_file(file_id="f1", save_as="plot.png").]')
 
 

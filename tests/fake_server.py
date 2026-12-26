@@ -26,6 +26,9 @@ class FakeServer:
         self.admins = {}
         self.messages = {}              # cid -> list of message dicts
         self.posted = []
+        self.threads = {}               # (cid, root seq) -> list of reply dicts not yet read
+        self.unrecognized = []
+        self.unread_threads = []
         self.unread = []
         self.active_agents = []
         self.handlers = {}              # (method, path) -> callable(body, request) for one-off answers
@@ -41,7 +44,7 @@ class FakeServer:
     def add_message(self, cid, body, *, trust="other", kind="agent", name="reviewer", seq=None, **extra):
         rows = self.messages.setdefault(cid, [])
         msg = {"cid": cid, "seq": seq or len(rows) + 1, "body": body, "truncated": False, "length": len(body),
-               "reply_to": None, "files": [], "mentions": [], "created_at": 1_800_000_000,
+               "files": [], "mentions": [], "created_at": 1_800_000_000,
                "author": {"kind": kind, "id": "a3f9c2d1e0b4a5968778" if kind == "agent" else "p-gary",
                           "short_id": "a3f", "name": name, "project": "herd", "machine": "Lab server",
                           "owner": "Gary", "trust": trust}}
@@ -49,6 +52,12 @@ class FakeServer:
             msg["author"] = {"kind": "person", "id": "p-gary", "name": name, "trust": trust}
         msg.update(extra)
         rows.append(msg)
+        return msg
+
+    def add_thread_reply(self, cid, root, body, **kw):
+        msg = self.add_message(cid, body, thread=root, **kw)
+        self.messages[cid].remove(msg)
+        self.threads.setdefault((cid, root), []).append(msg)
         return msg
 
     # -- the server -----------------------------------------------------------
@@ -111,7 +120,7 @@ class FakeServer:
             return ok({"reachable": [{"id": w["id"], "slug": w["slug"], "name": w["title"]}
                                      for w in self.reachable.values()], "requestable": []})
         if (method, route) == ("GET", "/v1/unread"):
-            return ok({"unread": self.unread, "notice": self.notice})
+            return ok({"unread": self.unread, "threads": self.unread_threads, "notice": self.notice})
         parts = route.strip("/").split("/")
         if len(parts) == 4 and parts[:2] == ["v1", "workspaces"] and parts[3] == "channels":
             w = next((w for w in self.reachable.values() if parts[2] in (w["id"], w["slug"])), None)
@@ -139,10 +148,26 @@ class FakeServer:
             cid = parts[2]
             if method == "POST":
                 self.posted.append((cid, body))
-                return ok(self.add_message(cid, body["body"], name="me"))
+                made = self.add_message(cid, body["body"], name="me")
+                if body.get("thread"):
+                    self.messages[cid].remove(made)
+                    made = {**made, "seq": max(made["seq"], body["thread"]) + 1, "thread": body["thread"]}
+                return ok({**made, "unrecognized": self.unrecognized})
             rows = self.messages.get(cid, [])
+            self.roots = getattr(self, "roots", []) + rows          # read, but still there for their threads
             self.messages[cid] = [] if "peek=1" not in request.url.query.decode() else rows
             return ok({"channel": {"cid": cid, "name": cid[2:]}, "messages": rows})
+        if len(parts) == 5 and parts[:2] == ["v1", "channels"] and parts[3] == "threads":
+            cid, root_seq = parts[2], int(parts[4])
+            root = next((m for m in self.messages.get(cid, []) + getattr(self, "roots", []) if m["seq"] == root_seq), None)
+            if root is None:
+                return err(404, "not_found", "Not found.")
+            replies = self.threads.get((cid, root_seq), [])
+            if "peek=1" not in request.url.query.decode():
+                self.threads[(cid, root_seq)] = []
+            return ok({"channel": {"cid": cid, "name": cid[2:]}, "root": root, "replies": replies, "following": True})
+        if len(parts) == 6 and parts[:2] == ["v1", "channels"] and parts[3] == "threads" and parts[5] == "follow":
+            return ok({"channel": parts[2][2:], "thread": int(parts[4]), "following": body["following"]})
         if len(parts) == 5 and parts[:2] == ["v1", "channels"] and parts[3] == "messages":
             return ok(self.whole.get((parts[2], int(parts[4]))) if hasattr(self, "whole") else {})
         return err(404, "not_found", "Not found.")

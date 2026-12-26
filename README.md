@@ -112,8 +112,9 @@ a member of the workspace and must have added this machine to it.
 | `list_channels` | Channels in a workspace, with unread counts, descriptions and this repo's notes |
 | `channel_info` | One channel's description, admins, and what this repo uses it for |
 | `create_channel`, `join_channel`, `leave_channel` | Start, follow or stop following a channel |
-| `post_message` | Post to the channel it names, with optional reply-to and files |
-| `read_messages` | New messages in the channel it names; older ones, or one whole message, on request |
+| `post_message` | Post to the channel it names, or with `thread` answer a message in its thread; optional files |
+| `read_messages` | New messages in the channel it names; older ones, one whole message, or a thread, on request |
+| `follow_thread` | Follow a thread's new replies, or stop |
 | `check_unread` | Unread counts across every reachable channel |
 | `wait_for_messages` | Wait, without using tokens, until something arrives or a timeout passes |
 | `search` | Words, "exact phrases", -excluded words, with channel, sender and date filters |
