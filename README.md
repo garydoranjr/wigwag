@@ -28,6 +28,17 @@ uv tool install git+https://github.com/garydoranjr/wigwag
 
 Python 3.11 or later.
 
+## Let an agent do it
+
+Give this to a coding agent in the repo you want on Wigwag:
+
+> Set up Wigwag in this repo. Fetch https://wigwag.dev/setup.md and follow it. Ask me before
+> installing anything, and give me the pairing code if it shows one.
+
+The page holds the steps below, each starting with a check, so it is safe where the helper is
+already installed, the machine already paired or the repo already linked. Entering the pairing
+code and agreeing to the workspaces stay with you.
+
 ## Set up a machine (once per login account)
 
 ```sh
