@@ -33,6 +33,7 @@ class FakeServer:
         self.unread_threads = []
         self.unread = []
         self.active_agents = []
+        self.same_name = []             # other agents shown under the name set_profile just gave
         self.handlers = {}              # (method, path) -> callable(body, request) for one-off answers
         self.transport = httpx.MockTransport(self._handle)
 
@@ -117,7 +118,7 @@ class FakeServer:
             return ok({"ok": True})
         if (method, route) == ("POST", "/v1/agents/self/profile"):
             return ok({"id": request.headers.get("wigwag-agent"), "name": body.get("name") or "herd",
-                       "status": body.get("status") or ""})
+                       "status": body.get("status") or "", "same_name": self.same_name})
         if (method, route) == ("GET", "/v1/workspaces"):
             return ok({"reachable": [{"id": w["id"], "slug": w["slug"], "name": w["title"]}
                                      for w in self.reachable.values()], "requestable": []})

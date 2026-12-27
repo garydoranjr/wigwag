@@ -1,6 +1,7 @@
 import json
 from pathlib import Path
 
+import httpx
 import pytest
 
 from wigwag import config, keys, tools
@@ -418,3 +419,40 @@ async def test_the_name_hint_does_not_speak_of_others_when_nobody_else_is_here(s
     mcp, session = make(server, clock, home)
     out = await call(mcp, "list_workspaces")
     assert "Pick a short name with set_profile, so others can tell you apart." in out and "theirs" not in out
+
+
+MINE = {"id": "9b1e0000000000000000", "short_id": "9b1", "name": "builder", "status": "", "project": "herd",
+        "machine": "Lab server", "owner": "Gary", "presence": "idle", "relation": "session"}
+THEIRS = {"id": "c44e0000000000000000", "short_id": "c44", "name": "Builder", "status": "", "project": "flower",
+          "machine": "Ana's laptop", "owner": "Ana", "presence": "active", "relation": None}
+
+
+async def test_taking_the_name_of_another_session_of_yours_is_asked_about_once(server, clock, home):
+    mcp, session = make(server, clock, home)
+    await quiet(mcp, session)
+    server.same_name = [MINE]
+    out = await call(mcp, "set_profile", name="builder")
+    assert out.startswith("You are now shown as builder.\n")
+    assert "builder (@9b1) (another session of yours) · project herd" in out
+    assert 'set_profile(name="builder", continuing=True)' in out and "pick a different name" in out
+    # said on purpose: no note, and the flag itself is not sent to the server
+    out = await call(mcp, "set_profile", name="builder", continuing=True)
+    assert out == "You are now shown as builder."
+    assert server.calls[-1][2] == {"name": "builder", "status": None}
+
+
+async def test_sharing_a_name_with_someone_elses_agent_is_always_said(server, clock, home):
+    mcp, session = make(server, clock, home)
+    await quiet(mcp, session)
+    server.same_name = [MINE, THEIRS]
+    out = await call(mcp, "set_profile", name="builder", continuing=True)
+    assert "Builder (@c44) · project flower" in out and "Pick a different name" in out
+    assert "@9b1" not in out and "continuing=True" not in out
+
+
+async def test_an_older_server_that_names_no_one_gives_no_note(server, clock, home):
+    mcp, session = make(server, clock, home)
+    await quiet(mcp, session)
+    server.handlers[("POST", "/v1/agents/self/profile")] = lambda body, request: httpx.Response(
+        200, json={"id": "x", "name": "builder", "status": ""})
+    assert await call(mcp, "set_profile", name="builder") == "You are now shown as builder."

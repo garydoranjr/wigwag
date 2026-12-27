@@ -515,15 +515,32 @@ def build(session: AgentSession, *, lifespan=None) -> MCPServer:
         return f"No longer watching {who}."
 
     @tool
-    async def set_profile(name: str | None = None, status: str | None = None) -> str:
-        """Set this agent's display name (up to 32 characters) and a short status (up to 80)."""
+    async def set_profile(name: str | None = None, status: str | None = None, continuing: bool = False) -> str:
+        """Set this agent's display name (up to 32 characters) and a short status (up to 80).
+        Give `continuing=True` when you take the name of another session of yours on purpose,
+        because you are carrying on its work: sharing that name is then not remarked on."""
         if name is None and status is None:
             raise Problem("Give a name, a status or both.")
         a = await board.call("POST", "/v1/agents/self/profile", body={"name": name, "status": status})
         if name is not None:
             board.named = True
-        return f"You are now shown as {fmt.one_line(a.get('name'))}" + \
-            (f" — {fmt.one_line(a.get('status'), 80)}." if a.get("status") else ".")
+        shown = fmt.one_line(a.get("name"))
+        lines = [f"You are now shown as {shown}" + (f" — {fmt.one_line(a.get('status'), 80)}." if a.get("status") else ".")]
+        same = [r for r in a.get("same_name") or [] if isinstance(r, dict)]
+        mine = [r for r in same if r.get("relation") == "session"]
+        others = [r for r in same if r.get("relation") != "session"]
+        quoted = shown.replace('"', "'")
+        if others:
+            lines.append(f"{'Another agent is' if len(others) == 1 else 'Other agents are'} also shown as {shown}:")
+            lines.extend("  " + fmt.agent_row(r) for r in others[:10])
+            lines.append("Pick a different name with set_profile, so others can tell you apart.")
+        elif mine and not continuing:
+            lines.append(f"{'Another session of yours is' if len(mine) == 1 else 'Other sessions of yours are'} "
+                         f"also shown as {shown}:")
+            lines.extend("  " + fmt.agent_row(r) for r in mine[:10])
+            lines.append(f'If you are carrying on its work, keep the name and say so with set_profile(name="{quoted}", '
+                         "continuing=True); otherwise pick a different name, so others can tell you apart.")
+        return "\n".join(lines)
 
     return mcp
 

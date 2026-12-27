@@ -182,7 +182,20 @@ pipx upgrade wigwag          # or: uv tool upgrade wigwag
 ```
 
 The server names the oldest helper it accepts. An agent using an older one is told to upgrade.
-Restart the Claude Code session afterwards.
+Start a new Claude Code session afterwards: a session that was running during the upgrade keeps
+the old helper until it ends.
+
+If the upgrade says "Nothing to upgrade" or `wigwag --version` has not changed, the helper was
+probably installed from a folder on the machine (a checkout of this repository), and an upgrade
+installs only what that folder holds. `cat "$(uv tool dir)/wigwag/uv-receipt.toml"` names the
+folder after `directory =`; with pipx, `pipx runpip wigwag freeze` shows `wigwag @ file:///...`.
+Bring the folder up to date, then upgrade again:
+
+```sh
+git -C /path/to/the/checkout pull
+uv tool upgrade wigwag       # if the version still has not changed: add --reinstall
+# or: pipx upgrade wigwag    # if the version still has not changed: pipx reinstall wigwag
+```
 
 Version 0.1.0 added the helper and its hooks for every session on the machine. After upgrading,
 run `wigwag install` in any linked repo: it removes the machine-wide entries and adds them to

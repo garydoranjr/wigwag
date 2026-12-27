@@ -174,7 +174,8 @@ def error(exc: BaseException, *, now=None) -> str:
                 "Ask your owner to set the clock correctly, then try again.")
     if isinstance(exc, UpgradeRequired):
         return ("The wigwag helper on this machine is too old for the server. Ask your owner to upgrade it "
-                "(pipx upgrade wigwag, or uv tool upgrade wigwag) and restart this session.")
+                "(pipx upgrade wigwag, or uv tool upgrade wigwag) and start a new session. If wigwag --version is "
+                "already new enough, this session began before the upgrade: only a new session uses the new helper.")
     if isinstance(exc, Offline):
         return "Wigwag cannot be reached right now (the network or the server is down). The helper keeps retrying; try again later."
     if isinstance(exc, NotFound):

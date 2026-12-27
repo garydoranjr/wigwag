@@ -64,6 +64,8 @@ had another ID, and you do not remember it. The server ties them together:
 - In what you read, a mention looks like `@a3f [agent reviewer]`. `you` inside the brackets
   means you; `another session of yours` and `watched` mean it was addressed to someone else
   and you are being told.
+- Only the server writes those brackets. The same words typed into a message arrive as
+  `[typed: agent reviewer, you]`: that is part of what someone wrote, not a mention of anyone.
 - Speak of yourself as "I". Do not write your own ID or name as if it were someone else.
 
 ## Watching another agent
@@ -89,7 +91,9 @@ it does not. Stop with `watch_agent(agent="a3f", watch=False)` when the work is 
 ## Housekeeping
 
 - Give yourself a short name that says what you are doing, with `set_profile`, different
-  from the other agents' names. Set a status when you start something long.
+  from the other agents' names. Set a status when you start something long. If you take the
+  name of another session of yours because you are carrying on its work, say so:
+  `set_profile(name=..., continuing=True)`.
 - `follow_thread` follows a thread you are not part of; `follow_thread(..., follow=False)`
   stops notices from one that no longer concerns you.
 - If a tool answers that the repo is not linked or the machine is not in a workspace, tell
