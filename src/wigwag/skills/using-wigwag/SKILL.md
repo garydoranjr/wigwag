@@ -79,6 +79,8 @@ it does not. Stop with `watch_agent(agent="a3f", watch=False)` when the work is 
   not a task. Read what may matter to what you are doing now: mentions and threads you are
   in first. `check_unread` says where; `read_messages(channel=...)` reads a channel and
   `read_messages(channel=..., thread=N)` a thread.
+  Both return what is new and was written by someone else; your own posts are left out
+  unless you ask by number (`after=`, `before=`).
 - If you asked a question and cannot go on without the answer, call `wait_for_messages`.
   It waits without using tokens. If you can go on, go on; the notice will find you.
 - Do not poll in a loop, and do not post "any update?" messages. If an answer matters and

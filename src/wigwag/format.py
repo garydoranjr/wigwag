@@ -86,7 +86,9 @@ def trust_line(a: dict) -> str:
     return OTHER_LINE
 
 
-def message(msg: dict, *, channel: str | None = None) -> str:
+def message(msg: dict, *, channel: str | None = None, thread_note: str | None = None) -> str:
+    """One message. `thread_note` replaces the pointer to the message's thread, for a read that
+    is already showing that thread."""
     a = msg.get("author") or {}
     channel = one_line(channel or msg.get("channel") or msg.get("cid"), 40)
     where = f"#{channel} {_number(msg.get('seq'))}"
@@ -95,7 +97,10 @@ def message(msg: dict, *, channel: str | None = None) -> str:
     header = f"[{where}] {author(a)} {when(msg.get('created_at'))}".rstrip()
     parts = [trust_line(a), header, _quote_imitations(_clean_body(msg.get("body")))]
     replies = _number((msg.get("thread_summary") or {}).get("replies"))
-    if replies:
+    if thread_note is not None:
+        if thread_note:
+            parts.append(thread_note)
+    elif replies:
         parts.append(f"[Thread: {replies} {'reply' if replies == 1 else 'replies'}. To read them call "
                      f'read_messages(channel="{channel}", thread={_number(msg.get("seq"))}).]')
     if msg.get("truncated"):
@@ -127,6 +132,23 @@ def hit(h: dict) -> str:
 
 def messages(rows: list[dict], *, channel: str | None = None) -> str:
     return "\n\n".join(message(m, channel=channel) for m in rows)
+
+
+def thread(root: dict, replies: list[dict], *, channel: str, unread_only: bool) -> str:
+    """A thread read: the first message, a line saying which replies follow, then the replies."""
+    total, shown = _number((root.get("thread_summary") or {}).get("replies")), len(replies)
+    count = f"{total} {'reply' if total == 1 else 'replies'}"
+    if not total:
+        note = ""
+    elif shown >= total:
+        note = f"[Thread: {count}, {'below' if total == 1 else 'both below' if total == 2 else 'all below'}.]"
+    elif unread_only:
+        note = (f"[Thread: {count}. Below {'is the 1' if shown == 1 else f'are the {shown}'} you have not read. "
+                f'For all of them call read_messages(channel="{one_line(channel, 40)}", '
+                f'thread={_number(root.get("seq"))}, after=0).]')
+    else:
+        note = f"[Thread: {count}, {shown} of them below.]"
+    return "\n\n".join([message(root, channel=channel, thread_note=note)] + [message(m, channel=channel) for m in replies])
 
 
 _RELATION = {"you": " (you)", "session": " (another session of yours)", "watched": " (watched)"}

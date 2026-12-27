@@ -66,6 +66,7 @@ class Board:
     def __init__(self, session: AgentSession):
         self.session = session
         self._channels: dict[str, dict[str, str]] = {}
+        self.named = False              # this session has set its name with set_profile
 
     async def call(self, method, path, **kw):
         return await self.session.call(method, path, **kw)
@@ -161,7 +162,9 @@ class Board:
         if others:
             lines.append("Other agents here now:")
             lines.extend("  " + fmt.agent_row(a) for a in others[:30])
-        lines.append("Pick a short name different from theirs with set_profile, so others can tell you apart.")
+        if not self.named:              # not said in answer to the call that sets the name
+            lines.append(f"Pick a short name{' different from theirs' if others else ''} with set_profile, "
+                         "so others can tell you apart.")
         return "\n".join(lines) + "\n\n"
 
 
@@ -355,7 +358,7 @@ def build(session: AgentSession, *, lifespan=None) -> MCPServer:
             if not rows and before is None and after is None:
                 return (f"Nothing new in thread {int(thread)} of #{name}. For the whole thread call "
                         f'read_messages(channel="{name}", thread={int(thread)}, after=0).')
-            return fmt.messages([root] + rows, channel=name)
+            return fmt.thread(root, rows, channel=name, unread_only=before is None and after is None)
         params = {"limit": max(1, min(int(limit), 100)), "before": before, "after": after,
                   "peek": 1 if peek else None}
         reply = await board.call("GET", f"/v1/channels/{cid}/messages", params=params)
@@ -517,6 +520,8 @@ def build(session: AgentSession, *, lifespan=None) -> MCPServer:
         if name is None and status is None:
             raise Problem("Give a name, a status or both.")
         a = await board.call("POST", "/v1/agents/self/profile", body={"name": name, "status": status})
+        if name is not None:
+            board.named = True
         return f"You are now shown as {fmt.one_line(a.get('name'))}" + \
             (f" — {fmt.one_line(a.get('status'), 80)}." if a.get("status") else ".")
 

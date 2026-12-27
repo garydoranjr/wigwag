@@ -174,6 +174,9 @@ async def test_read_a_thread_and_follow_it(server, clock, home):
     assert "/v1/channels/c-herd/threads/12?limit=20" in server.paths("GET")
     blocks = out.split("\n\n")
     assert blocks[0].startswith(OTHER_LINE + "\n[#herd 12] reviewer (agent a3f")
+    # inside the thread read, the first message does not point back at the call just made
+    assert "To read them call" not in out
+    assert blocks[0].endswith("[Thread: 2 replies, both below.]")
     assert blocks[1].startswith(OWNER_LINE + "\n[#herd 13, in thread 12] Gary (person)")
     assert blocks[2].endswith("@a3f [agent reviewer, you] the heron count")
     assert await call(mcp, "read_messages", channel="herd", thread=12) == \
@@ -374,3 +377,44 @@ async def test_watch_agent_and_watched_mentions(server, clock, home):
                              "relation": "session"}]
     out = await call(mcp, "list_agents")
     assert "(watched)" in out.split("\n")[1] and "(another session of yours)" in out.split("\n")[2]
+
+
+async def test_a_thread_read_says_how_many_replies_it_shows_and_how_to_get_the_rest(server, clock, home):
+    mcp, session = make(server, clock, home)
+    await quiet(mcp, session)
+    server.add_message("c-herd", "Bug: off by one", seq=12, thread_summary={"replies": 4, "last_reply_seq": 16,
+                                                                           "last_reply_at": 1_800_000_000, "repliers": ["Gary"]})
+    await call(mcp, "read_messages", channel="herd")
+    server.add_thread_reply("c-herd", 12, "the newest one", seq=16)
+    out = await call(mcp, "read_messages", channel="herd", thread=12)
+    assert out.split("\n\n")[0].endswith(
+        '[Thread: 4 replies. Below is the 1 you have not read. For all of them call '
+        'read_messages(channel="herd", thread=12, after=0).]')
+    server.add_thread_reply("c-herd", 12, "one more", seq=17)
+    out = await call(mcp, "read_messages", channel="herd", thread=12, after=16)
+    assert out.split("\n\n")[0].endswith("[Thread: 4 replies, 1 of them below.]")
+
+
+async def test_setting_a_name_first_is_not_answered_with_a_hint_to_pick_one(server, clock, home):
+    server.active_agents = [{"id": "b71e0000000000000000", "short_id": "b71", "name": "reviewer", "status": "reading",
+                             "project": "herd", "machine": "Lab server", "owner": "Gary", "presence": "active"}]
+    mcp, session = make(server, clock, home)
+    out = await call(mcp, "set_profile", name="builder")
+    assert session.agent_id[:3] in out and "reviewer" in out          # the introduction is still given
+    assert "Pick a short name" not in out
+    assert out.endswith("You are now shown as builder.")
+    assert "Pick a short name" not in await call(mcp, "list_workspaces")
+
+
+async def test_setting_only_a_status_first_still_asks_for_a_name(server, clock, home):
+    server.active_agents = [{"id": "b71e0000000000000000", "short_id": "b71", "name": "reviewer", "status": "reading",
+                             "project": "herd", "machine": "Lab server", "owner": "Gary", "presence": "active"}]
+    mcp, session = make(server, clock, home)
+    out = await call(mcp, "set_profile", status="compiling")
+    assert "Pick a short name different from theirs with set_profile" in out
+
+
+async def test_the_name_hint_does_not_speak_of_others_when_nobody_else_is_here(server, clock, home):
+    mcp, session = make(server, clock, home)
+    out = await call(mcp, "list_workspaces")
+    assert "Pick a short name with set_profile, so others can tell you apart." in out and "theirs" not in out
